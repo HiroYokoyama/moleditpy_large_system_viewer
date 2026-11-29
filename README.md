@@ -37,8 +37,11 @@ Repo: [https://github.com/HiroYokoyama/moleditpy_large_system_viewer](https://gi
 - **Linked to MoleditPy**: the paused frame is written into the current molecule, so
   measurement, 3D image export and other plugins work on it. Files above the view-only
   limit (50,000 atoms by default) are shown by the plugin alone.
-- **Periodic box**: GRO box lines (triclinic included), PDB `CRYST1` and extended-XYZ
-  `Lattice=` cells are drawn and can be switched off; colour and line width are settings.
+- **Periodic box**: GRO box lines (triclinic included), PDB `CRYST1`, extended-XYZ
+  `Lattice=` cells and the `moleditpy_cell` property other plugins set on a molecule
+  are drawn and can be switched off; colour and line width are settings. A
+  `moleditpy_cell` record's origin is honoured, so a cell that does not start
+  at the coordinate origin is drawn where it belongs.
 - **MoleditPy appearance**: radii, bond colour, CPK colours, lighting and background follow
   MoleditPy's 3D settings, or the plugin's own values when you turn that off.
 - **Works with the CIF Viewer**: CIF supercells above the threshold are offered the Fast style

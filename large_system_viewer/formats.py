@@ -55,6 +55,7 @@ class FrameSource:
     n_frames = 0
     n_atoms = 0
     default_box = None
+    default_origin = None
 
     def read_frame(self, index):  # pragma: no cover - interface
         raise NotImplementedError
@@ -74,13 +75,18 @@ class FrameSource:
 
 
 class ArrayFrames(FrameSource):
-    def __init__(self, frames, boxes=None, default_box=None, titles=None):
+    def __init__(self, frames, boxes=None, default_box=None, titles=None, default_origin=None):
         self.frames = np.ascontiguousarray(frames, dtype=np.float32)
         self.titles = titles
         self.n_frames = int(self.frames.shape[0])
         self.n_atoms = int(self.frames.shape[1])
         self.boxes = boxes
         self.default_box = default_box
+        self.default_origin = (
+            None
+            if default_origin is None
+            else np.asarray(default_origin, dtype=np.float64)
+        )
         if default_box is None and boxes:
             self.default_box = next((b for b in boxes if b is not None), None)
 

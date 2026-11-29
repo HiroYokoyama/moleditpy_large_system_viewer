@@ -75,6 +75,10 @@ class Session:
     def box(self, index=None):
         return self.frame(self.index if index is None else index)[1]
 
+    def origin(self):
+        """The corner the session's cell starts from, or None for zero."""
+        return self.frames.default_origin
+
     def host_matches_commit(self, mol):
         """False when the host changed the coordinates since the last commit (3D edit)."""
         if mol is None or not mol.GetNumConformers():

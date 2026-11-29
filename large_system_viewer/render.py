@@ -235,14 +235,15 @@ def secondary_structure_bounds(ss, chains, resids):
     return begin, end
 
 
-def cell_corners(box):
+def cell_corners(box, origin=None):
     box = np.asarray(box, dtype=np.float64)
+    start = np.zeros(3) if origin is None else np.asarray(origin, dtype=np.float64)
     a, b, c = box
     corners = []
     for i in (0, 1):
         for j in (0, 1):
             for k in (0, 1):
-                corners.append(i * a + j * b + k * c)
+                corners.append(start + i * a + j * b + k * c)
     return np.array(corners)
 
 
@@ -265,7 +266,7 @@ class FastScene:
 
     # ------------------------------------------------------------------ build
 
-    def build(self, system, positions, box, options):
+    def build(self, system, positions, box, options, origin=None):
         """(Re)create every actor. Returns the representation actually drawn."""
         vtk = _vtk()
         self.remove()
@@ -292,7 +293,7 @@ class FastScene:
         if atom_mask is not None and atom_mask.any():
             self._build_atoms(vtk, system, positions, atom_mask, options)
         if box is not None and options.get("show_box", True):
-            self._build_box(vtk, box, options)
+            self._build_box(vtk, box, options, origin)
         for name, key in (("atoms", "atom_opacity"), ("ribbon", "ribbon_opacity")):
             actor = self.actors.get(name)
             if actor is not None:
@@ -512,11 +513,11 @@ class FastScene:
         )
         scalars.Modified()
 
-    def _build_box(self, vtk, box, options):
+    def _build_box(self, vtk, box, options, origin=None):
         poly = vtk["vtkPolyData"]()
         pts = vtk["vtkPoints"]()
         pts.SetData(
-            vtk["numpy_to_vtk"](cell_corners(box).astype(np.float32), deep=True)
+            vtk["numpy_to_vtk"](cell_corners(box, origin).astype(np.float32), deep=True)
         )
         poly.SetPoints(pts)
         lines = vtk["vtkCellArray"]()
@@ -538,7 +539,7 @@ class FastScene:
 
     # ----------------------------------------------------------------- update
 
-    def update(self, positions, box=None):
+    def update(self, positions, box=None, origin=None):
         """Move the existing actors to new coordinates without rebuilding them."""
         vtk = _vtk()
         if self._mol is not None:
@@ -558,7 +559,7 @@ class FastScene:
             self._ribbon_append.Update()
         if self._box_points is not None and box is not None:
             target = vtk["vtk_to_numpy"](self._box_points.GetPoints().GetData())
-            target[:] = cell_corners(box)
+            target[:] = cell_corners(box, origin)
             self._box_points.GetPoints().Modified()
             self._box_points.Modified()
 

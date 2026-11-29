@@ -177,7 +177,7 @@ class Controller:
         s = self.session
         if mol is None:
             if s is not None and s.mode == MODE_VIEW_ONLY:
-                self._render(s.positions(), s.box(), reset_camera=False)
+                self._render(s.positions(), s.box(), reset_camera=False, origin=s.origin())
             else:
                 camera = host.begin_scene(self.mw)
                 self.scene = None
@@ -202,20 +202,30 @@ class Controller:
             else s.positions()
         )
         box = None if s.detached else s.box(s.committed_index)
-        self._render(positions, box, reset_camera=False)
+        self._render(
+            positions,
+            box,
+            reset_camera=False,
+            origin=None if s.detached else s.origin(),
+        )
         host.set_picking_positions(self.mw, positions)
 
     def _adopt_molecule(self, mol):
         """Start a conformer session for a molecule that did not come from a file."""
-        from .system import from_rdkit
+        from .system import cell_box, cell_origin, from_rdkit
 
         system, frames = from_rdkit(mol)
         self._close_session()
         self.session = Session(
-            system, formats.ArrayFrames(frames), MODE_CONFORMERS, mol=mol
+            system,
+            formats.ArrayFrames(
+                frames, default_box=cell_box(mol), default_origin=cell_origin(mol)
+            ),
+            MODE_CONFORMERS,
+            mol=mol,
         )
 
-    def _render(self, positions, box, reset_camera):
+    def _render(self, positions, box, reset_camera, origin=None):
         from .render import FastScene
 
         s = self.session
@@ -224,7 +234,11 @@ class Controller:
         self.scene = FastScene(host.plotter(mw))
         try:
             self.drawn_representation = self.scene.build(
-                s.system, positions, box, self._options(self.values["representation"])
+                s.system,
+                positions,
+                box,
+                self._options(self.values["representation"]),
+                origin,
             )
             self.fallback_reason = self.scene.fallback_reason
         except Exception:
@@ -240,7 +254,10 @@ class Controller:
             return
         if self.session.mode == MODE_VIEW_ONLY:
             self._render(
-                self.session.positions(), self.session.box(), reset_camera=False
+                self.session.positions(),
+                self.session.box(),
+                reset_camera=False,
+                origin=self.session.origin(),
             )
             self._sync_panel()
         else:
@@ -265,10 +282,10 @@ class Controller:
             return
         if self.fast_active():
             if self.scene is not None and self.scene.is_attached():
-                self.scene.update(positions, box)
+                self.scene.update(positions, box, s.origin())
                 host.plotter(self.mw).render()
             elif s.mode == MODE_VIEW_ONLY:
-                self._render(positions, box, reset_camera=False)
+                self._render(positions, box, reset_camera=False, origin=s.origin())
             else:
                 commit = True
         elif s.mode != MODE_VIEW_ONLY:
@@ -655,7 +672,10 @@ class Controller:
             else:
                 host.enter_viewer_mode(mw, features=False)
                 self._render(
-                    self.session.positions(), self.session.box(), reset_camera=True
+                    self.session.positions(),
+                    self.session.box(),
+                    reset_camera=True,
+                    origin=self.session.origin(),
                 )
                 host.set_picking_positions(mw, None)
         finally:
