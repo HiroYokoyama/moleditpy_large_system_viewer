@@ -114,15 +114,20 @@ def _cell_record(mol):
     try:
         record = json.loads(mol.GetProp("moleditpy_cell"))
         lattice = np.asarray(record["lattice"], dtype=np.float64)
-        pbc = record.get("pbc") or [True, True, True]
-        origin = np.asarray(record.get("origin") or [0.0, 0.0, 0.0], dtype=np.float64)
+        pbc = record.get("pbc", [True, True, True])
+        origin = np.asarray(record.get("origin", [0.0, 0.0, 0.0]), dtype=np.float64)
     except (ValueError, KeyError, TypeError):
         return None
     if lattice.shape != (3, 3) or not np.all(np.isfinite(lattice)):
         return None
     if origin.shape != (3,) or not np.all(np.isfinite(origin)):
         return None
-    if not isinstance(pbc, (list, tuple)) or not any(pbc):
+    if (
+        not isinstance(pbc, (list, tuple))
+        or len(pbc) != 3
+        or not all(isinstance(axis, bool) for axis in pbc)
+        or not any(pbc)
+    ):
         return None
     if abs(np.linalg.det(lattice)) < 1e-6:
         return None

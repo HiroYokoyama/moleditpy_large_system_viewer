@@ -57,6 +57,27 @@ def test_cell_box_rejects_a_non_periodic_record():
     assert cell_box(_mol(_record(pbc="yes"))) is None
 
 
+def test_cell_box_rejects_a_malformed_pbc():
+    assert cell_box(_mol(_record(pbc=[True, False]))) is None
+    assert cell_box(_mol(_record(pbc=[1, 1, 1]))) is None
+    assert cell_box(_mol(_record(pbc=[]))) is None
+    assert cell_box(_mol(_record(pbc=None))) is None
+
+
+def test_cell_box_accepts_a_partly_periodic_record():
+    mol = _mol(_record(pbc=[True, True, False]))
+    assert np.allclose(cell_box(mol), np.array(LATTICE))
+
+
+def test_cell_box_determinant_threshold():
+    # det = 0.01 * 0.01 * 0.005 = 5e-7 < 1e-6: no cell.
+    below = [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0, 0.0, 0.005]]
+    assert cell_box(_mol(_record(lattice=below))) is None
+    # det = 0.01 * 0.01 * 0.02 = 2e-6 >= 1e-6: a cell.
+    above = [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0, 0.0, 0.02]]
+    assert np.allclose(cell_box(_mol(_record(lattice=above))), np.array(above))
+
+
 def test_cell_box_accepts_a_shifted_origin_and_reports_it():
     # The MD System Builder's padded solvation boxes start away from the
     # coordinate origin; the cell is kept and the origin reported so the
@@ -78,6 +99,9 @@ def test_cell_box_rejects_a_malformed_origin():
     assert cell_box(_mol(_record(origin=[1.0, 2.0]))) is None
     assert cell_box(_mol(_record(origin=[float("inf"), 0.0, 0.0]))) is None
     assert cell_origin(_mol(_record(origin=[1.0, 2.0]))) is None
+    # A present-but-empty or null origin is malformed, not a silent zero.
+    assert cell_box(_mol(_record(origin=[]))) is None
+    assert cell_box(_mol(_record(origin=None))) is None
 
 
 def test_cell_corners_start_at_the_origin():
