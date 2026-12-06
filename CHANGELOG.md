@@ -1,0 +1,60 @@
+# Changelog
+
+Compiled from the GitHub release notes, pull requests and git history. Dates
+are those of the GitHub releases.
+
+Bugs that produced wrong results without any visible error are marked
+**Wrong results**, with the versions they affected and what to redo. Several
+of them looked plausible on screen, so files and figures made with an affected
+version are worth checking.
+
+## 0.5.0 — 2026-11-30
+
+- **Wrong results, 0.4.0: a malformed `moleditpy_cell` record could draw the wrong box.** A present `pbc` that was not exactly three booleans, or a present `origin` that was not three finite numbers, silently fell back to fully periodic / zero origin, so the drawn cell could claim periodicity the record did not have. Such records are now rejected instead of being read with defaults.
+
+## 0.4.0 — 2026-11-30
+
+- A molecule adopted from the host now contributes its `moleditpy_cell` property, written by the MD System Builder and the result analyzers, as the session's box, alongside the boxes from the file formats. The record's lattice is validated (3x3, finite, non-degenerate, at least one periodic axis); anything else is ignored.
+- Boxes from a `moleditpy_cell` record are drawn at the record's origin, so a padded solvation box sits where the record puts it. File formats keep drawing from the coordinate origin, as their cells are defined there.
+
+## 0.3.1 — 2026-11-27
+
+- Each frame's title, the XYZ comment line or the SDF molecule name, is shown beside the frame counter in the toolbar (elided, with the full text in the tooltip), as a selectable label in the settings panel and in the status bar. Trajectory frames read only their title line, without parsing coordinates.
+
+## 0.3.0 — 2026-11-27
+
+- New Save GIF export: the toolbar and the Frames group write the frames as an animated GIF, with the settings of ORCA Result Analyzer's export (frames per second, Transparent, and High Quality with an adaptive palette) plus a frame step. Frames are captured from the 3D view and converted as they are captured, and the frame that was shown is restored afterwards.
+
+## 0.2.3 — 2026-11-26
+
+- Registry metadata only: the plugin is now tagged "MD" as well as "Visualization" and "File". No functional change.
+
+## 0.2.2 — 2026-11-26
+
+- The toolbar now shows only while a structure is open, so File > New hides it. A plugin reload keeps exactly one toolbar: the previous controller is shut down and toolbars left by an earlier load are deleted.
+- The README is published as a GitHub Pages site, like the other plugins' pages.
+
+## 0.2.1 — 2026-11-26
+
+- The Fast Style / Previous Style buttons were removed from the toolbar and the settings panel. The Fast style is entered and left through MoleditPy's own 3D Style menu instead.
+- The toolbar's Settings button could open the panel as if it had opened automatically, because the button's `clicked(bool)` signal arrived as the panel's `auto` argument. It now always opens the panel as a user action.
+
+## 0.2.0 — 2026-11-26
+
+- New toolbar, at the bottom or the top of the main window: representation, frame controls (first / previous / play-pause / next / last, a slider and the frame number), Fast / Previous Style and Settings.
+- The settings move to a tabbed tool window (Structure, Appearance, Ribbon, Box, Behaviour) that opens beside the 3D view on first show, or in the right-hand dock. The settings open by themselves for large structures unless turned off, and at any time from Settings > Large System Viewer Settings....
+- Ribbon colour schemes: by secondary structure, rainbow from the N terminus (blue) to the C terminus (red), by chain, or one colour. Atom and ribbon opacity, a ligand style for Ribbon + Ligands, back-and-forth playback, and the toolbar position (top or bottom) are new settings.
+- Value fields take the mouse wheel only when focused, using the same wheel guard as ORCA Input Generator Pro.
+
+## 0.1.1 — 2026-11-26
+
+- Spin boxes, combo boxes and the frame slider change value on the mouse wheel only when focused; otherwise the wheel scrolls the panel.
+- Each settings group gets its own Reset button, and the panel's bottom button becomes Reset All Settings.
+
+## 0.1.0 — 2026-11-26
+
+- First release. A "Large System (Fast)" 3D style that draws with VTK's impostor molecule mapper inside MoleditPy's own plotter, so large systems stay responsive where the host's geometry-based drawing does not.
+- Representations: Ball and Stick, Spacefill, Licorice, Ribbon and Ribbon + Ligands. Opening a structure above the switch threshold (2,000 atoms by default) asks before switching to the Fast style.
+- PDB, GRO, XYZ and SDF files open as frame sessions. PDB, GRO and XYZ frames are read lazily from a memory-mapped file, so long trajectories are never loaded whole; SDF records are read into memory. Trajectories play from the panel (play / pause, step, frame rate, loop), and the periodic box recorded in the file is drawn.
+- The paused frame is written into the host's current molecule, so measurement, 3D image export and other plugins work on it. Above the view-only limit (50,000 atoms by default) the structure is shown by the plugin alone, with no host molecule, and editing and mesh export are unavailable for it.
+- A settings panel with appearance inherited from MoleditPy (or the plugin's own radii, bond colour and specular values), hydrogens and water shown or hidden, ribbon widths and smoothness, box colour and line width, and the switching thresholds.
