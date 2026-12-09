@@ -100,6 +100,12 @@ def from_rdkit(mol):
     return system, frames
 
 
+def _cell_version_ok(record) -> bool:
+    """True for a ``moleditpy_cell`` record of version 1 (no ``version`` means 1)."""
+    version = record.get("version", 1)
+    return type(version) is int and version == 1
+
+
 def _cell_record(mol):
     """(lattice, origin) from the molecule's ``moleditpy_cell`` record, or None.
 
@@ -113,10 +119,12 @@ def _cell_record(mol):
         return None
     try:
         record = json.loads(mol.GetProp("moleditpy_cell"))
+        if not _cell_version_ok(record):
+            return None
         lattice = np.asarray(record["lattice"], dtype=np.float64)
         pbc = record.get("pbc", [True, True, True])
         origin = np.asarray(record.get("origin", [0.0, 0.0, 0.0]), dtype=np.float64)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None
     if lattice.shape != (3, 3) or not np.all(np.isfinite(lattice)):
         return None

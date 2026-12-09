@@ -141,3 +141,16 @@ def test_adopted_session_carries_the_origin():
     assert control.session is not None
     assert np.allclose(control.session.box(), np.array(LATTICE))
     assert np.allclose(control.session.origin(), [-24.8, -24.9, -24.5])
+
+
+def test_cell_box_reads_version_1_records():
+    assert cell_box(_mol(_record(version=1))) is not None
+
+
+@pytest.mark.parametrize("version", [2, "1", 1.0, True, None])
+def test_cell_box_refuses_other_record_versions(version):
+    assert cell_box(_mol(_record(version=version))) is None
+
+
+def test_cell_box_refuses_a_non_object_record():
+    assert cell_box(_mol("[1, 2, 3]")) is None
