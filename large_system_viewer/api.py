@@ -70,6 +70,9 @@ class TrajectoryInfo(TypedDict):
     frame: int  # 0-based frame shown (last committed)
     time_ps: float | None  # the frame's time when the file records one
     mode: str  # "hybrid" (host molecule holds the frame) or "view_only"
+    # True once the coordinates were edited in MoleditPy: the molecule no longer
+    # follows the trajectory, and ``frame`` is the last frame it held.
+    detached: bool
 
 
 Subscriber = Callable[[TrajectoryInfo | None], None]
@@ -114,8 +117,9 @@ class TrajectoryHub:
 
     Public: ``api_version``, ``current()``, ``open()``, ``trajectory_extensions()``,
     ``subscribe()``, ``unsubscribe()``.  Subscribers are called with ``current()``
-    when a file session opens or closes and when a frame is committed (playback
-    paused, a step, the slider released) -- never for every frame while playing.
+    when a file session opens or closes, when a frame is committed (playback
+    paused, a step, the slider released) and when the molecule is edited away from
+    the trajectory -- never for every frame while playing.
     """
 
     api_version = API_VERSION
@@ -202,6 +206,7 @@ def describe(session) -> TrajectoryInfo | None:
         frame=index,
         time_ps=frame_time(session.frames, index),
         mode=session.mode,
+        detached=bool(getattr(session, "detached", False)),
     )
 
 

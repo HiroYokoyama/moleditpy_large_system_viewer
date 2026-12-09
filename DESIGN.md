@@ -1,6 +1,6 @@
 # Large System Viewer Design
 
-Status: v0.6.0 (2026-12-09); first written for v0.1.0 (2026-11-26)
+Status: v0.6.1 (2026-12-09); first written for v0.1.0 (2026-11-26)
 
 A MoleditPy plugin that displays large systems (proteins, solvated MD boxes) and plays
 trajectories without the cost of the standard 3D styles. It needs no changes to the host
@@ -116,7 +116,12 @@ otherwise the host loads it.
 - Playback also works under other styles. Each frame is then committed and drawn by the
   host (meant for small systems; the next frame waits for the draw, so nothing queues).
 - If the host changes the coordinates while paused (3D editing, for example), the session
-  detaches from the trajectory and playback is disabled.
+  detaches from the trajectory and playback is disabled. The edit is found by comparing
+  the host molecule with the coordinates last written into it (`Session.stored`), not
+  with the frame read again, which changes when molecules are made whole. Under the Fast
+  style the draw call finds it; under other styles `commit()` checks before writing, so
+  the next frame never overwrites an edit (before v0.6.1 it did). Detaching is published
+  with `detached: True`.
 
 ### 3.4 Trajectory API (v0.6.0)
 
@@ -219,6 +224,14 @@ value.
   sessions opened from a file, and the trajectory path when a reader supplied the frames.
   On load the session is restored when the files exist, a reader for the trajectory is
   registered and the atom count matches. The trajectory itself is not stored.
+- Load handlers run before the host knows the project's path, so a restore whose files
+  are missing is tried once more after the load (`_later`), with the same file names in
+  the project's folder.
+- A view-only session has no host molecule, so its project has none and
+  `on_new_molecule` never sees the state. Once the load has finished,
+  `_drop_pending_restore` reopens the files when the host still has no molecule, and
+  gives the project back its file path (`finish_file`).
+- A missing reader is reported in the status bar after the load.
 
 ## 8. Known limitations
 

@@ -91,7 +91,9 @@ reacts to the mouse wheel only after you click it, so scrolling never changes a 
 | Behaviour | large-structure action (ask / always switch / keep), threshold, restore the previous style for small structures, view-only limit, settings in a window or the right-hand panel, open the settings for a large structure, show the toolbar, toolbar at the bottom or top |
 
 Projects (`.pmeprj`) remember the trajectory file, frame and representation, and reattach
-the trajectory on load when the file is still there.
+the trajectory on load. Files that are no longer at their saved paths are looked for in
+the project's own folder, so a moved project folder keeps its trajectory; a project saved
+in view-only mode opens its files again.
 
 ---
 

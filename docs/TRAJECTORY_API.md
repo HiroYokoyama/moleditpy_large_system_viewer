@@ -167,6 +167,7 @@ info = hub.current()  # None when no file is open
 | `frame` | int | 0-based frame shown |
 | `time_ps` | float or None | that frame's time when the reader reports one |
 | `mode` | str | `"hybrid"`: the host molecule holds the frame; `"view_only"`: too large for the host molecule (the molecule is empty) |
+| `detached` | bool | True once the user edited the coordinates in MoleditPy: the molecule no longer follows the trajectory and `frame` is the last frame it held (added in LSV 0.6.1; read it with `info.get("detached", False)`) |
 
 `current()` is None while nothing is open and for structures that did not come from a
 file (for example conformers of a molecule drawn in the editor).
@@ -187,11 +188,16 @@ Callbacks run on the GUI thread:
 - when a file session opens (once, after the first frame is shown),
 - when a frame is **committed**: playback paused, a step button, the slider released,
   `open(..., frame=n)`,
+- when the user edits the coordinates in 3D, with `detached` set to True; playback
+  stops and the edit is kept,
 - with `None` when the session closes (new document, another file opened by the host).
 
 They are **not** called for every frame while playing; call `current()` if you need
 the live frame. Keep callbacks quick; start long analyses on a timer or a worker.
-A subscription survives an LSV plugin reload. Unsubscribe when your own window closes.
+A subscription survives an LSV plugin reload. A reload replaces the hub object, so look
+it up with `getattr(mw, "moleditpy_trajectory", None)` when you need it rather than
+keeping the old one; the old hub reports nothing. Unsubscribe when your own window
+closes.
 
 ## 6. The `moleditpy_trajectory` molecule property
 
@@ -213,8 +219,17 @@ so a copy made earlier keeps the frame it was copied at. Prefer the hub for live
 
 A project (`.pmeprj`) saved while a trajectory is open stores the structure path, the
 trajectory path, the frame and the representation. On load LSV reopens the trajectory
-through the reader registered for its extension, so a reader plugin must be installed
-for the trajectory to come back; without it the structure loads alone.
+through the reader registered for its extension:
+
+- Paths are stored as absolute paths. When the files are not there any more, LSV looks
+  for files with the same names in the project's own folder, so a project folder that
+  was moved or copied to another computer still finds its trajectory.
+- A project saved while the files were shown view-only holds no molecule; the files
+  are opened again after the project has loaded.
+- A project saved after the coordinates were edited reloads with the edited molecule,
+  `detached`.
+- Without a reader for the trajectory's extension the structure loads alone, and the
+  status bar says which plugin is missing.
 
 ## 8. Versioning and compatibility
 
