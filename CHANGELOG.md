@@ -8,6 +8,12 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.0.1 — 2026-12-09
+
+- A `moleditpy_cell` record is read only when its format version is 1. A record
+  without a version still counts as version 1. A record of a later format is
+  ignored rather than misread, and so is a record that is not a JSON object.
+
 ## 1.0.0 — 2026-12-09
 
 - The Trajectory API (version 1) is now stable. From this release, LSV's version
