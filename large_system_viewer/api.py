@@ -15,6 +15,8 @@ The API is two attributes on MoleditPy's main window, so other plugins use it wi
 Everything else in this module is internal to the Large System Viewer.
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os

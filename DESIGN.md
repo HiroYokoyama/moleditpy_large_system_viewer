@@ -54,6 +54,7 @@ large_system_viewer/
   wheel_guard.py  value fields take the wheel only when focused (as in ORCA Input Generator Pro)
   settings.py   plugin settings (settings.json)
   api.py        the trajectory API for other plugins (reader table, hub, molecule property)
+  pbc.py        keeping molecules whole across the periodic box
 ```
 
 Dependencies on host internals are confined to `host.py`, so a host refactor has one
@@ -170,7 +171,18 @@ Specified for plugin authors in [docs/TRAJECTORY_API.md](docs/TRAJECTORY_API.md)
   name and, for ions, the residue name.
 - Bonds: distance test on the first frame (`d < r_i + r_j + 0.4 Å`, each hydrogen keeps only
   its nearest partner) plus PDB CONECT records. Bonds are not recomputed for later frames.
-  Periodic boundaries are ignored.
+  Periodic boundaries are ignored when finding them, so the first frame should hold whole
+  molecules.
+- Whole molecules (`pbc.py`, v0.6.0): MD output wraps atoms into the box. For file
+  sessions with `whole_molecules` on, `Session.frame()` checks whether any bond vector
+  exceeds half a cell vector (fractional coordinates) and, only then, moves atoms to the
+  periodic image nearest their bonded parent, breadth first from one root per molecule.
+  The BFS levels depend only on the bonds and are built on the first split frame; each
+  level is one vectorised numpy step, so water costs one step and a protein chain one
+  step per bond along its longest path. Repaired frames are cached like raw ones. The host
+  molecule of a new session is built from the repaired frame 0, so the commit check does
+  not detach it; a project saved with the setting off is restored with it off for that
+  session. Conformer sessions (editor molecules) are never repaired.
 
 ## 6. UI (toolbar and settings)
 
@@ -216,7 +228,8 @@ value.
   guarded and explain this instead of writing an incomplete file (a pure ribbon exports).
 - PDB serial numbers have five columns, so CONECT records of PDB files above 99,999 atoms are
   ignored and only the distance test is used.
-- Bonds are fixed from the first frame. Bonds across periodic boundaries are not drawn.
+- Bonds are fixed from the first frame; a bond split by the box in that frame is not found.
+  Later frames are repaired along the bonds (see 5).
 - In view-only mode host measurement, MOL/XYZ export and other plugins are unavailable.
 - Binary trajectories (XTC, TRR, DCD) are read only through reader plugins (the MD
   Trajectory Viewer). Secondary-structure assignment for MD output (DSSP) is not supported.

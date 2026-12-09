@@ -91,6 +91,8 @@ reloaded.
   float dtype; LSV converts to contiguous float32. A wrong shape is an error.
 - `box`: 3x3 matrix whose **rows are the cell vectors** in Angstrom, or None. When
   neither the frame nor `default_box` gives a cell, the structure file's cell is used.
+- Return coordinates as the file stores them, wrapped or not: LSV repairs molecules
+  split by the box along the structure's bonds (the `whole_molecules` setting).
 - Frames are read on demand (LSV caches the last 8). Read lazily: index frame offsets
   when the reader is created and seek on `read_frame`, so files larger than memory work.
 - `read_frame` is called on the GUI thread; aim for well under 100 ms per frame on
@@ -100,6 +102,7 @@ reloaded.
 
 ```python
 import numpy as np
+
 
 class NpyFrames:
     """A .npy file holding float32 [n_frames, n_atoms, 3] in Angstrom."""
@@ -116,6 +119,7 @@ class NpyFrames:
 
     def close(self):
         self.data = None
+
 
 def open_npy(path, n_atoms):
     return NpyFrames(path, n_atoms)
@@ -149,7 +153,7 @@ files could not be read (the user has already been told why).
 ### 5.1 `current()`
 
 ```python
-info = hub.current()   # None when no file is open
+info = hub.current()  # None when no file is open
 ```
 
 | Key | Type | Meaning |
@@ -170,8 +174,9 @@ file (for example conformers of a molecule drawn in the editor).
 ### 5.2 `subscribe()`
 
 ```python
-def on_trajectory(info):      # info is current(), or None
+def on_trajectory(info):  # info is current(), or None
     ...
+
 
 hub.subscribe(on_trajectory)
 hub.unsubscribe(on_trajectory)
@@ -195,6 +200,7 @@ commit:
 
 ```python
 import json
+
 mol = context.current_molecule
 if mol is not None and mol.HasProp("moleditpy_trajectory"):
     info = json.loads(mol.GetProp("moleditpy_trajectory"))
@@ -232,15 +238,16 @@ for the trajectory to come back; without it the structure loads alone.
 PLUGIN_NAME = "NPY Trajectory Reader"
 PLUGIN_VERSION = "0.1.0"
 PLUGIN_AUTHOR = "You"
-PLUGIN_DESCRIPTION = "Reads float32 [frames, atoms, 3] .npy files for the Large System Viewer."
+PLUGIN_DESCRIPTION = (
+    "Reads float32 [frames, atoms, 3] .npy files for the Large System Viewer."
+)
 
 import os
 
 import numpy as np
 
 
-class NpyFrames:
-    ...  # as in 3.3
+class NpyFrames: ...  # as in 3.3
 
 
 def open_npy(path, n_atoms):
@@ -260,9 +267,13 @@ def initialize(context):
 
         hub = getattr(mw, "moleditpy_trajectory", None)
         if hub is None or getattr(hub, "api_version", 0) < 1:
-            QMessageBox.warning(mw, PLUGIN_NAME, "Needs the Large System Viewer 0.6.0+.")
+            QMessageBox.warning(
+                mw, PLUGIN_NAME, "Needs the Large System Viewer 0.6.0+."
+            )
             return
-        topo, _ = QFileDialog.getOpenFileName(mw, "Structure", "", "GRO/PDB (*.gro *.pdb)")
+        topo, _ = QFileDialog.getOpenFileName(
+            mw, "Structure", "", "GRO/PDB (*.gro *.pdb)"
+        )
         if not topo:
             return
         traj, _ = QFileDialog.getOpenFileName(
@@ -317,14 +328,28 @@ The API is duck-typed, so tests need neither LSV nor Qt:
 ```python
 from types import SimpleNamespace
 
+
 class FakeHub:
     api_version = 1
-    def __init__(self): self.subs, self.info = [], None
-    def current(self): return self.info
-    def subscribe(self, cb): self.subs.append(cb)
-    def unsubscribe(self, cb): self.subs.remove(cb)
-    def open(self, topology, trajectory=None, frame=0): return True
-    def trajectory_extensions(self): return [".xtc"]
+
+    def __init__(self):
+        self.subs, self.info = [], None
+
+    def current(self):
+        return self.info
+
+    def subscribe(self, cb):
+        self.subs.append(cb)
+
+    def unsubscribe(self, cb):
+        self.subs.remove(cb)
+
+    def open(self, topology, trajectory=None, frame=0):
+        return True
+
+    def trajectory_extensions(self):
+        return [".xtc"]
+
 
 mw = SimpleNamespace(moleditpy_trajectory=FakeHub(), moleditpy_trajectory_readers={})
 ```

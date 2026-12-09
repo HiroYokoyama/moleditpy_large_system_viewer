@@ -42,6 +42,9 @@ Repo: [https://github.com/HiroYokoyama/moleditpy_large_system_viewer](https://gi
   are drawn and can be switched off; colour and line width are settings. A
   `moleditpy_cell` record's origin is honoured, so a cell that does not start
   at the coordinate origin is drawn where it belongs.
+- **Molecules kept whole**: MD programs write atoms wrapped into the box, splitting the
+  molecules on its faces. Frames of a file with a box are repaired along the bonds, so
+  no bond is drawn across the box (Box tab, on by default).
 - **MoleditPy appearance**: radii, bond colour, CPK colours, lighting and background follow
   MoleditPy's 3D settings, or the plugin's own values when you turn that off.
 - **Trajectory API for other plugins**: plugins can add trajectory formats (the
@@ -84,7 +87,7 @@ reacts to the mouse wheel only after you click it, so scrolling never changes a 
 | Structure | representation, frames per second, step, loop, play back and forth |
 | Appearance | use MoleditPy appearance settings, ball atom scale, ball bond radius, spacefill scale, licorice radius, colour bonds by atom, bond colour, specular, specular power, show hydrogens, show water, atom opacity, ligand style for Ribbon + Ligands |
 | Ribbon | colour by (secondary structure / rainbow / chain / single colour), helix, sheet, coil and single colours, helix/sheet width, coil width, smoothness, opacity |
-| Box | show box, colour, line width |
+| Box | show box, colour, line width, keep molecules whole across the box |
 | Behaviour | large-structure action (ask / always switch / keep), threshold, restore the previous style for small structures, view-only limit, settings in a window or the right-hand panel, open the settings for a large structure, show the toolbar, toolbar at the bottom or top |
 
 Projects (`.pmeprj`) remember the trajectory file, frame and representation, and reattach
@@ -100,8 +103,10 @@ the trajectory on load when the file is still there.
 - Atom labels, aromatic rings and stereo labels are not drawn in the Fast style. Double and
   triple bonds known from an SDF file or the MoleditPy molecule are drawn as parallel
   cylinders; aromatic bonds, and all bonds found by distance, are drawn as single bonds.
-- Bonds come from the first frame (distance test plus PDB `CONECT`); bonds across periodic
-  boundaries are not drawn.
+- Bonds come from the structure's first frame (distance test plus PDB `CONECT`), so
+  that frame should hold whole molecules (GROMACS `.gro` output does). Later frames
+  split by the box are repaired along those bonds; a bond across the box in the first
+  frame itself is not found.
 - Secondary structure comes from PDB `HELIX`/`SHEET` records; MD output without them is
   drawn as coil. Binary trajectories (XTC, TRR, DCD) need a reader plugin such as the
   MD Trajectory Viewer.
@@ -155,12 +160,12 @@ if hub is not None and getattr(hub, "api_version", 0) >= 1:
     "api_version": 1,
     "source": "large_system_viewer",
     "topology": "/data/conf.gro",
-    "trajectory": "/data/traj.xtc",   # None when the structure file holds the frames
+    "trajectory": "/data/traj.xtc",  # None when the structure file holds the frames
     "n_atoms": 3302,
     "n_frames": 21,
-    "frame": 4,                       # 0-based
-    "time_ps": 200.0,                 # None when the file records no time
-    "mode": "hybrid",                 # or "view_only" above the view-only limit
+    "frame": 4,  # 0-based
+    "time_ps": 200.0,  # None when the file records no time
+    "mode": "hybrid",  # or "view_only" above the view-only limit
 }
 ```
 

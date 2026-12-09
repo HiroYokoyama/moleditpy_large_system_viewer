@@ -19,7 +19,16 @@ _CACHE_FRAMES = 8
 
 
 class Session:
-    def __init__(self, system, frames, mode, path=None, mol=None, trajectory_path=None):
+    def __init__(
+        self,
+        system,
+        frames,
+        mode,
+        path=None,
+        mol=None,
+        trajectory_path=None,
+        whole=False,
+    ):
         self.system = system
         self.frames = frames
         self.mode = mode
@@ -29,6 +38,8 @@ class Session:
         self.index = 0
         self.committed_index = 0
         self.detached = False
+        self.whole = bool(whole)  # keep bonded molecules whole across the box
+        self._whole_plan = None
         self._cache = OrderedDict()
 
     @property
@@ -62,10 +73,31 @@ class Session:
             self._cache.move_to_end(index)
             return hit
         value = self.frames.read_frame(index)
+        if self.whole and value[1] is not None:
+            value = (self._make_whole(value[0], value[1]), value[1])
         self._cache[index] = value
         if len(self._cache) > _CACHE_FRAMES:
             self._cache.popitem(last=False)
         return value
+
+    def set_whole(self, whole):
+        """Turn molecule repair on or off; True when that changes the frames."""
+        whole = bool(whole)
+        if whole == self.whole:
+            return False
+        self.whole = whole
+        self._cache.clear()
+        return True
+
+    def _make_whole(self, positions, box):
+        from . import pbc
+
+        bonds = self.system.bonds
+        if not pbc.crosses_box(positions, box, bonds):
+            return positions
+        if self._whole_plan is None:  # built on the first split frame only
+            self._whole_plan = pbc.WholePlan(self.n_atoms, bonds)
+        return pbc.make_whole(positions, box, self._whole_plan)
 
     def frame_title(self, index=None):
         """The frame's own title from the file (XYZ comment, SDF name), or ""."""

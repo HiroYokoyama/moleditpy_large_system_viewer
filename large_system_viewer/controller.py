@@ -116,6 +116,8 @@ class Controller:
         settings.save(self.values)
         if key in _DISPLAY_KEYS:
             self.refresh()
+        if key == "whole_molecules":
+            self._apply_whole()
         if key == "panel_mode":
             self._later(self._move_panel)
         elif key in ("show_toolbar", "toolbar_area"):
@@ -134,6 +136,8 @@ class Controller:
             settings.save(self.values)
             if any(k in _DISPLAY_KEYS for k in changed):
                 self.refresh()
+            if "whole_molecules" in changed:
+                self._apply_whole()
         self._sync_panel()
 
     def reset_settings(self):
@@ -250,6 +254,15 @@ class Controller:
                 "Large System Viewer could not draw this structure (see the log)."
             )
         host.end_scene(mw, camera, reset_camera=reset_camera)
+
+    def _apply_whole(self):
+        """Re-read the shown frame after the whole-molecules setting changed."""
+        s = self.session
+        if s is None or not s.path or s.detached:
+            return
+        if s.set_whole(self.values["whole_molecules"]):
+            self.pause(commit=False)
+            self.show_frame(s.index, commit=True)
 
     def refresh(self):
         """Redraw after a display setting changed."""
@@ -658,6 +671,8 @@ class Controller:
     def open_trajectory(self, topology, trajectory=None, frame=0):
         """API entry: a structure file, optionally with a trajectory from a reader."""
         mw = self.mw
+        topology = os.path.abspath(topology)
+        trajectory = os.path.abspath(trajectory) if trajectory else None
         if trajectory and api.reader_for(mw, trajectory) is None:
             self._error(
                 f"No reader is registered for {os.path.basename(trajectory)}. "
@@ -710,9 +725,17 @@ class Controller:
                 if (use_fast and system.n_atoms > int(self.values["host_link_limit"]))
                 else MODE_HYBRID
             )
-            mol = None
+            session = Session(
+                system,
+                frames,
+                mode,
+                path=path,
+                trajectory_path=trajectory,
+                whole=self.values["whole_molecules"],
+            )
             if mode == MODE_HYBRID:
-                mol = self._session_molecule(system, frames)
+                # From the session's frame, so a repaired (whole) frame 0 matches.
+                session.mol = self._session_molecule(system, session.positions(0))
         except Exception as exc:
             QApplication.restoreOverrideCursor()
             name = os.path.basename(trajectory or path)
@@ -726,10 +749,9 @@ class Controller:
             host.clear_document(mw)
             self._close_session(publish=False)
             self._declined = declined
-            self.session = Session(
-                system, frames, mode, path=path, mol=mol, trajectory_path=trajectory
-            )
-            api.stamp_molecule(mol, api.describe(self.session))
+            self.session = session
+            mol = session.mol
+            api.stamp_molecule(mol, api.describe(session))
             if use_fast and not self.fast_active():
                 self._previous_style = host.current_style(mw)
                 self._auto_switched = True
@@ -766,7 +788,7 @@ class Controller:
         return True
 
     @staticmethod
-    def _session_molecule(system, frames):
+    def _session_molecule(system, positions):
         from rdkit import Chem
 
         from .system import to_rdkit
@@ -779,7 +801,7 @@ class Controller:
                 mol.RemoveAllConformers()
                 mol.AddConformer(conf, assignId=True)
             return mol
-        return to_rdkit(system, frames.read(0))
+        return to_rdkit(system, positions)
 
     @staticmethod
     def _later(fn, delay_ms=0):
@@ -877,7 +899,13 @@ class Controller:
             return False
         self._close_session(publish=False)
         self.session = Session(
-            system, frames, MODE_HYBRID, path=path, mol=mol, trajectory_path=trajectory
+            system,
+            frames,
+            MODE_HYBRID,
+            path=path,
+            mol=mol,
+            trajectory_path=trajectory,
+            whole=self.values["whole_molecules"],
         )
         frame = data.get("frame", 0)
         if isinstance(frame, int) and 0 <= frame < frames.n_frames:
@@ -886,7 +914,11 @@ class Controller:
         rep = data.get("representation")
         if rep in dict(settings.REPRESENTATIONS):
             self.values["representation"] = rep
-        if not self.session.host_matches_commit(mol):
+        if not self.session.host_matches_commit(mol) and not (
+            # A project saved with whole_molecules off holds the split frame.
+            self.session.set_whole(False) and self.session.host_matches_commit(mol)
+        ):
+            self.session.set_whole(self.values["whole_molecules"])
             self.session.detached = True
         self._later(self._sync_panel)
         self._later(self._publish)
