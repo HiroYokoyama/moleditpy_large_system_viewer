@@ -1,6 +1,6 @@
 # Large System Viewer Design
 
-Status: v0.1.0 (2026-11-26)
+Status: v0.6.0 (2026-12-09); first written for v0.1.0 (2026-11-26)
 
 A MoleditPy plugin that displays large systems (proteins, solvated MD boxes) and plays
 trajectories without the cost of the standard 3D styles. It needs no changes to the host
@@ -53,6 +53,7 @@ large_system_viewer/
   panel.py      settings tabs (window or dock), toolbar and the switch question
   wheel_guard.py  value fields take the wheel only when focused (as in ORCA Input Generator Pro)
   settings.py   plugin settings (settings.json)
+  api.py        the trajectory API for other plugins (reader table, hub, molecule property)
 ```
 
 Dependencies on host internals are confined to `host.py`, so a host refactor has one
@@ -115,6 +116,27 @@ otherwise the host loads it.
   host (meant for small systems; the next frame waits for the draw, so nothing queues).
 - If the host changes the coordinates while paused (3D editing, for example), the session
   detaches from the trajectory and playback is disabled.
+
+### 3.4 Trajectory API (v0.6.0)
+
+Specified for plugin authors in [docs/TRAJECTORY_API.md](docs/TRAJECTORY_API.md).
+
+- Two attributes on the main window, so no plugin imports this package:
+  `moleditpy_trajectory_readers` (a dict, created by whichever side comes first) and
+  `moleditpy_trajectory` (`api.TrajectoryHub`, installed by `initialize()`). A plugin
+  reload installs a new hub that takes over the earlier hub's subscribers and detaches it.
+- `Controller.open_trajectory(topology, trajectory, frame)` reads the topology with the
+  plugin's own readers and the coordinates through the registered reader
+  (`formats.open_with_trajectory`). `formats.ExternalFrames` wraps the reader's source:
+  it checks the atom count and every frame's shape, converts to float32 and falls back
+  to the topology's cell. The session records `trajectory_path`.
+- `Controller.commit()` is the one place a frame is settled. It writes the host
+  molecule (hybrid mode) and publishes: the molecule property `moleditpy_trajectory`
+  is restamped and subscribers are called. Playback ticks do not commit, so subscribers
+  are never called per frame. Closing a file session publishes None, except when a
+  new session replaces it at once.
+- Sessions without a file (conformers of an editor molecule) publish nothing:
+  `current()` is about files.
 
 ## 4. Rendering
 
@@ -182,8 +204,9 @@ value.
 
 - Plugin settings live in `settings.json` beside the package.
 - A project (`.pmeprj`) stores the session's file path, frame number and representation for
-  sessions opened from a file. On load the session is restored when the file exists and the
-  atom count matches. The trajectory itself is not stored.
+  sessions opened from a file, and the trajectory path when a reader supplied the frames.
+  On load the session is restored when the files exist, a reader for the trajectory is
+  registered and the atom count matches. The trajectory itself is not stored.
 
 ## 8. Known limitations
 
@@ -195,5 +218,5 @@ value.
   ignored and only the distance test is used.
 - Bonds are fixed from the first frame. Bonds across periodic boundaries are not drawn.
 - In view-only mode host measurement, MOL/XYZ export and other plugins are unavailable.
-- Binary trajectories (XTC, DCD) and secondary-structure assignment for MD output (DSSP)
-  are not supported.
+- Binary trajectories (XTC, TRR, DCD) are read only through reader plugins (the MD
+  Trajectory Viewer). Secondary-structure assignment for MD output (DSSP) is not supported.
