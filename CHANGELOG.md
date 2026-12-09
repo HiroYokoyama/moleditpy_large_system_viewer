@@ -8,6 +8,17 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.0.0 — 2026-12-09
+
+- The Trajectory API (version 1) is now stable. From this release, LSV's version
+  number tells you what can change in the API:
+  - patch releases only fix bugs;
+  - minor releases only add to the API;
+  - removing or changing anything in version 1 requires a new major version.
+
+  `docs/TRAJECTORY_API.md` lists exactly what is covered. Nothing in the API or the
+  viewer changed since 0.6.1.
+
 ## 0.6.1 — 2026-12-09
 
 - **Lost edits, all versions before 0.6.1: under a standard 3D style, an edit was overwritten by the next frame.** Moving atoms in 3D and then stepping or playing wrote the trajectory frame over the edit without a word. The edit is now kept, playback stops for that structure and the status bar says so, as it already did under the Fast style. Redo any edit made this way on a trajectory frame.

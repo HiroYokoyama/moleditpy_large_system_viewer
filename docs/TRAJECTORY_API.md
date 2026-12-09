@@ -9,7 +9,8 @@ or a third party's, can
 - **follow what is open**: read the structure and trajectory paths, the frame and its
   time, and be told when they change.
 
-The API needs LSV 0.6.0 or later. The MD Trajectory Viewer plugin (XTC, TRR and DCD)
+The API needs LSV 0.6.0 or later, and is stable from LSV 1.0.0 (see
+[Versioning and compatibility](#8-versioning-and-compatibility)). The MD Trajectory Viewer plugin (XTC, TRR and DCD)
 uses only what is described here and is a complete worked example.
 
 ## Contents
@@ -242,6 +243,22 @@ through the reader registered for its extension:
 - Check `getattr(hub, "api_version", 0) >= 1` before use and degrade gracefully when
   LSV is not installed: say that the Large System Viewer 0.6.0 or later is needed.
 - Members whose names start with `_` are internal to LSV and may change at any time.
+
+From LSV 1.0.0, version 1 is stable, and LSV's own version follows it:
+
+| LSV release | What may change in the API |
+| --- | --- |
+| Patch (1.0.x) | Nothing; fixes only |
+| Minor (1.x.0) | Additions only, as listed above |
+| Major (2.0.0) | Required to remove or change anything in version 1 |
+
+Everything this document describes is covered:
+- the two main-window attributes;
+- the frame source contract;
+- the hub's public members;
+- the keys and meanings of `TrajectoryInfo`, which is also the JSON in the molecule
+  property;
+- when subscribers are called.
 
 ## 9. Complete examples
 
