@@ -15,6 +15,17 @@ from large_system_viewer.session import MODE_CONFORMERS, MODE_HYBRID, Session
 BOX = np.diag([10.0, 10.0, 10.0])
 
 
+def _fake_store(log):
+    """Like host.store_positions: the frame goes into the molecule's conformer."""
+
+    def store(_mw, mol, positions):
+        if mol is not None and mol.GetNumConformers():
+            mol.GetConformer().SetPositions(np.asarray(positions, dtype=np.float64))
+        log["stored"].append(positions.copy())
+
+    return store
+
+
 def water(o, h1, h2):
     return np.array([o, h1, h2], dtype=np.float32)
 
@@ -201,7 +212,7 @@ def ctrl(monkeypatch, tmp_path, qapp):
         "finish_file": lambda _mw, p: None,
         "set_interaction_enabled": lambda _mw, e: None,
         "redraw": lambda _mw: None,
-        "store_positions": lambda _mw, m, p: log["stored"].append(p.copy()),
+        "store_positions": _fake_store(log),
     }.items():
         monkeypatch.setattr(host, name, fn)
     monkeypatch.setattr(settings, "save", lambda values, path=None: None)

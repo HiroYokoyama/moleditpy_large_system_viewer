@@ -38,6 +38,7 @@ class Session:
         self.index = 0
         self.committed_index = 0
         self.detached = False
+        self.stored = None  # coordinates last written into the host molecule
         self.whole = bool(whole)  # keep bonded molecules whole across the box
         self._whole_plan = None
         self._cache = OrderedDict()
@@ -117,11 +118,23 @@ class Session:
         """The corner the session's cell starts from, or None for zero."""
         return self.frames.default_origin
 
+    def remember_host(self, positions):
+        """Record the coordinates just written into the host molecule."""
+        self.stored = None if positions is None else np.array(positions, np.float32)
+
     def host_matches_commit(self, mol):
-        """False when the host changed the coordinates since the last commit (3D edit)."""
+        """False when the host changed the coordinates since the last commit (3D edit).
+
+        Compared with what was written into the host, not with the frame read again,
+        because the frame itself changes when molecules are made whole.
+        """
         if mol is None or not mol.GetNumConformers():
             return True
-        committed = self.positions(self.committed_index)
+        committed = (
+            self.stored
+            if self.stored is not None
+            else self.positions(self.committed_index)
+        )
         current = mol.GetConformer().GetPositions()
         if current.shape != committed.shape:
             return False

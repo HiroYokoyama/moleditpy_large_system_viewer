@@ -48,6 +48,17 @@ class FakeFrames:
         self.closed = True
 
 
+def _fake_store(log):
+    """Like host.store_positions: the frame goes into the molecule's conformer."""
+
+    def store(_mw, mol, positions):
+        if mol is not None and mol.GetNumConformers():
+            mol.GetConformer().SetPositions(np.asarray(positions, dtype=np.float64))
+        log["stored"].append(positions.copy())
+
+    return store
+
+
 @pytest.fixture(autouse=True)
 def _panel_stub(monkeypatch):
     try:
@@ -96,9 +107,7 @@ def ctrl(monkeypatch, mw):
     monkeypatch.setattr(host, "set_picking_positions", lambda _mw, p: None)
     monkeypatch.setattr(host, "set_interaction_enabled", lambda _mw, e: None)
     monkeypatch.setattr(host, "redraw", lambda _mw: None)
-    monkeypatch.setattr(
-        host, "store_positions", lambda _mw, m, p: log["stored"].append(p.copy())
-    )
+    monkeypatch.setattr(host, "store_positions", _fake_store(log))
     monkeypatch.setattr(settings, "save", lambda values, path=None: None)
     context = SimpleNamespace(
         get_main_window=lambda: mw, show_status_message=lambda *a: None
@@ -114,8 +123,20 @@ def ctrl(monkeypatch, mw):
 
 
 def _needs_qt():
+    """Skip without Qt/RDKit; otherwise make sure a QApplication exists.
+
+    Opening a session sets an override cursor, which needs one even when this file
+    runs on its own.
+    """
     pytest.importorskip("PySide6")
     pytest.importorskip("rdkit")
+    from PySide6.QtWidgets import QApplication
+
+    if QApplication.instance() is None:
+        _QT_APP.append(QApplication([]))
+
+
+_QT_APP = []  # keeps the QApplication alive for the whole run
 
 
 # ----------------------------------------------------------------- registry
@@ -184,6 +205,7 @@ def test_describe_reports_paths_frame_and_time(gro, traj):
         "frame": 2,
         "time_ps": 4.0,
         "mode": "hybrid",
+        "detached": False,
     }
     json.dumps(info)  # must stay JSON-serialisable for the molecule property
 
@@ -589,3 +611,173 @@ def test_initialize_installs_the_api(monkeypatch):
     assert mw.moleditpy_trajectory is not hub
     mw.moleditpy_trajectory._publish()
     assert seen == [None]
+
+
+# ------------------------------------------------------- edits and projects
+
+
+def _open_and_step(ctrl, gro, traj, mw):
+    c, log = ctrl
+    api.register_reader(mw, ".xtc", lambda p, n: FakeFrames())
+    seen = []
+    mw.moleditpy_trajectory.subscribe(seen.append)
+    c.open_trajectory(gro, traj)
+    c.step(1)
+    return c, log, seen, log["loaded"][0]
+
+
+def test_edit_in_a_standard_style_is_kept_and_published(ctrl, gro, traj, mw):
+    """A 3D edit under a standard style detaches instead of being overwritten."""
+    _needs_qt()
+    c, log, seen, mol = _open_and_step(ctrl, gro, traj, mw)
+    assert seen[-1]["detached"] is False
+    mol.GetConformer().SetAtomPosition(0, (9.0, 9.0, 9.0))
+    stored = len(log["stored"])
+
+    c.step(1)
+    assert len(log["stored"]) == stored
+    assert list(mol.GetConformer().GetAtomPosition(0)) == [9.0, 9.0, 9.0]
+    s = c.session
+    assert s.detached and s.index == 1 and not s.can_play
+    assert seen[-1]["detached"] is True and seen[-1]["frame"] == 1
+    assert json.loads(mol.GetProp(api.MOL_PROP))["detached"] is True
+    assert mw.moleditpy_trajectory.current()["detached"] is True
+
+    notices = len(seen)
+    c.step(1)
+    c.commit()
+    assert len(seen) == notices and len(log["stored"]) == stored
+
+
+def test_edit_seen_by_the_fast_style_is_published(ctrl, gro, traj, mw, monkeypatch):
+    _needs_qt()
+    c, _log, seen, mol = _open_and_step(ctrl, gro, traj, mw)
+    monkeypatch.setattr(c, "fast_active", lambda: True)
+    mol.GetConformer().SetAtomPosition(0, (9.0, 9.0, 9.0))
+    c._draw(mol)
+    assert c.session.detached
+    assert seen[-1]["detached"] is True and seen[-1]["frame"] == 1
+
+
+def test_whole_toggle_after_commits_does_not_detach(ctrl, gro, traj, mw):
+    _needs_qt()
+    c, _log, seen, _mol = _open_and_step(ctrl, gro, traj, mw)
+    c.set_value("whole_molecules", False)
+    c.set_value("whole_molecules", True)
+    c.step(1)
+    assert not c.session.detached and seen[-1]["frame"] == 2
+
+
+def _restore_setup(ctrl, mw, monkeypatch, later, statuses):
+    c, _log = ctrl
+    monkeypatch.setattr(c, "_later", lambda fn, delay_ms=0: later.append(fn))
+    monkeypatch.setattr(c, "status", lambda text, *a: statuses.append(text))
+    return c
+
+
+def test_restore_finds_files_moved_with_the_project(
+    ctrl, gro, traj, mw, monkeypatch, tmp_path
+):
+    pytest.importorskip("rdkit")
+    import shutil
+
+    from large_system_viewer.system import to_rdkit
+
+    later, statuses = [], []
+    c = _restore_setup(ctrl, mw, monkeypatch, later, statuses)
+    api.register_reader(mw, ".xtc", lambda p, n: FakeFrames())
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    new_gro = str(shutil.move(gro, moved / "conf.gro"))
+    new_traj = str(shutil.move(traj, moved / "traj.xtc"))
+    system, frames = formats.open_with_trajectory(
+        new_gro, new_traj, lambda p, n: FakeFrames()
+    )
+    mol = to_rdkit(system, frames.read(3))
+    monkeypatch.setattr(host, "current_molecule", lambda _mw: mol)
+    mw.init_manager = SimpleNamespace(current_file_path=str(moved / "run.pmeprj"))
+
+    assert c._apply_restore({"path": gro, "trajectory": traj, "frame": 3}, mol) is False
+    assert c.session is None
+    while later:
+        later.pop(0)()
+    s = c.session
+    assert (s.path, s.trajectory_path, s.index) == (new_gro, new_traj, 3)
+    assert not s.detached and s.mol is mol
+    assert "project's folder" in statuses[-1]
+
+
+def test_restore_beside_project_needs_the_same_molecule(
+    ctrl, gro, traj, mw, monkeypatch, tmp_path
+):
+    pytest.importorskip("rdkit")
+    from large_system_viewer.system import to_rdkit
+
+    later, statuses = [], []
+    c = _restore_setup(ctrl, mw, monkeypatch, later, statuses)
+    system, frames = formats.open_structure(gro)
+    mol = to_rdkit(system, frames.read(0))
+    monkeypatch.setattr(host, "current_molecule", lambda _mw: object())
+    mw.init_manager = SimpleNamespace(current_file_path=gro)
+    gone = str(tmp_path / "elsewhere" / "conf.gro")
+    assert c._apply_restore({"path": gone}, mol) is False
+    while later:
+        later.pop(0)()
+    assert c.session is None and not statuses
+
+
+def test_restore_without_reader_says_why(ctrl, gro, traj, mw, monkeypatch):
+    pytest.importorskip("rdkit")
+    from large_system_viewer.system import to_rdkit
+
+    later, statuses = [], []
+    c = _restore_setup(ctrl, mw, monkeypatch, later, statuses)
+    system, frames = formats.open_structure(gro)
+    mol = to_rdkit(system, frames.read(0))
+    assert c._apply_restore({"path": gro, "trajectory": traj}, mol) is False
+    while later:
+        later.pop(0)()
+    assert c.session is None
+    assert "traj.xtc needs a plugin" in statuses[-1]
+
+
+def test_view_only_project_is_reopened_after_the_load(ctrl, gro, traj, mw, monkeypatch):
+    """A project saved view-only has no molecule; the files are reopened afterwards."""
+    _needs_qt()
+    later, statuses = [], []
+    c = _restore_setup(ctrl, mw, monkeypatch, later, statuses)
+    c.values["host_link_limit"] = 1
+    api.register_reader(mw, ".xtc", lambda p, n: FakeFrames())
+    finished = []
+    monkeypatch.setattr(host, "finish_file", lambda _mw, p: finished.append(p))
+    monkeypatch.setattr(host, "current_molecule", lambda _mw: None)
+    mw.init_manager = SimpleNamespace(current_file_path="/projects/run.pmeprj")
+
+    c.restore({"path": gro, "trajectory": traj, "frame": 2})
+    while later:
+        later.pop(0)()
+    s = c.session
+    assert (s.mode, s.trajectory_path, s.index) == (MODE_VIEW_ONLY, traj, 2)
+    assert finished[-1] == "/projects/run.pmeprj"
+    assert mw.moleditpy_trajectory.current()["frame"] == 2
+
+
+def test_view_only_restore_waits_for_no_molecule(ctrl, gro, traj, mw, monkeypatch):
+    later, statuses = [], []
+    c = _restore_setup(ctrl, mw, monkeypatch, later, statuses)
+    api.register_reader(mw, ".xtc", lambda p, n: FakeFrames())
+    monkeypatch.setattr(host, "current_molecule", lambda _mw: object())
+    c.restore({"path": gro, "trajectory": traj})
+    while later:
+        later.pop(0)()
+    assert c.session is None
+
+
+def test_view_only_restore_without_reader_says_why(ctrl, gro, traj, mw, monkeypatch):
+    later, statuses = [], []
+    c = _restore_setup(ctrl, mw, monkeypatch, later, statuses)
+    monkeypatch.setattr(host, "current_molecule", lambda _mw: None)
+    c.restore({"path": gro, "trajectory": traj})
+    while later:
+        later.pop(0)()
+    assert c.session is None and "it was not reopened" in statuses[-1]

@@ -48,6 +48,13 @@ _DISPLAY_KEYS = frozenset(
 )
 
 
+def _conformer_positions(mol):
+    """The host molecule's coordinates, or None without a conformer."""
+    if mol is None or not mol.GetNumConformers():
+        return None
+    return mol.GetConformer().GetPositions()
+
+
 class Controller:
     def __init__(self, context, values=None):
         self.context = context
@@ -200,9 +207,7 @@ class Controller:
             and s.mode != MODE_VIEW_ONLY
             and not s.host_matches_commit(mol)
         ):
-            s.detached = True
-            self.pause(commit=False)
-            self.status("Coordinates were edited: playback is off for this structure.")
+            self._mark_detached()
         positions = (
             mol.GetConformer().GetPositions().astype(np.float32)
             if mol.GetNumConformers()
@@ -231,6 +236,7 @@ class Controller:
             MODE_CONFORMERS,
             mol=mol,
         )
+        self.session.remember_host(_conformer_positions(mol))
 
     def _render(self, positions, box, reset_camera, origin=None):
         from .render import FastScene
@@ -323,7 +329,13 @@ class Controller:
         if s is None or s.detached:
             return
         if s.mode != MODE_VIEW_ONLY and s.mol is not None:
-            host.store_positions(self.mw, s.mol, s.positions())
+            if not s.host_matches_commit(s.mol):
+                # Edited in 3D under a standard style: keep the edit.
+                self._mark_detached()
+                return
+            positions = s.positions()
+            host.store_positions(self.mw, s.mol, positions)
+            s.remember_host(positions)
             s.committed_index = s.index
             if not self.fast_active():
                 host.redraw(self.mw)
@@ -553,6 +565,18 @@ class Controller:
         if had_file and publish:
             self._publish()
 
+    def _mark_detached(self):
+        """The host coordinates were edited: stop following the frames, keep the edit."""
+        s = self.session
+        if s is None or s.detached:
+            return
+        s.detached = True
+        s.index = s.committed_index
+        self.pause(commit=False)
+        self.status("Coordinates were edited: playback is off for this structure.")
+        if s.path:
+            self._publish()
+
     def _publish(self):
         """Tell API subscribers (and the host molecule) what is shown now."""
         s = self.session
@@ -758,6 +782,7 @@ class Controller:
                 host.set_style(mw, STYLE_NAME)
             if mode == MODE_HYBRID:
                 host.load_molecule(mw, mol)
+                session.remember_host(_conformer_positions(mol))
             else:
                 host.enter_viewer_mode(mw, features=False)
                 self._render(
@@ -879,15 +904,92 @@ class Controller:
         self._later(self._drop_pending_restore)
 
     def _drop_pending_restore(self):
-        self._pending_restore = None
+        """After the project load: a saved view-only session brings no molecule."""
+        pending, self._pending_restore = self._pending_restore, None
+        if pending is not None and host.current_molecule(self.mw) is None:
+            self._restore_view_only(pending)
 
-    def _apply_restore(self, data, mol):
-        """Reattach a file session when the file still exists and the atom count matches."""
-        path = data["path"]
+    def _restore_view_only(self, data):
+        """Reopen the files of a project saved while they were shown view-only."""
+        found = self._restore_files(data) or self._restore_files(
+            self._beside_project(data) or {}
+        )
+        if found is None:
+            return False
+        path, trajectory = found
+        if trajectory and api.reader_for(self.mw, trajectory) is None:
+            self._no_reader(trajectory, saved_frame=False)
+            return False
+        project = self._project_path()
+        if not self._open_session(path, True, declined=False, trajectory=trajectory):
+            return False
+        frame = data.get("frame", 0)
+        if isinstance(frame, int) and 0 < frame < self.session.n_frames:
+            self.show_frame(frame, commit=True)
+        if project:  # the project, not the structure file, is the open document
+            host.finish_file(self.mw, project)
+        return True
+
+    @staticmethod
+    def _restore_files(data):
+        """(structure, trajectory) of a saved state when they exist, else None."""
+        path = data.get("path")
+        if not isinstance(path, str):
+            return None
         trajectory = data.get("trajectory")
         if not isinstance(trajectory, str):
             trajectory = None
         if not os.path.isfile(path) or (trajectory and not os.path.isfile(trajectory)):
+            return None
+        return path, trajectory
+
+    def _project_path(self):
+        project = getattr(
+            getattr(self.mw, "init_manager", None), "current_file_path", None
+        )
+        return project if isinstance(project, str) and project else None
+
+    def _beside_project(self, data):
+        """The saved state with its files moved into the loaded project's folder."""
+        project = self._project_path()
+        if project is None or not isinstance(data.get("path"), str):
+            return None
+        folder = os.path.dirname(os.path.abspath(project))
+        moved = dict(data, path=os.path.join(folder, os.path.basename(data["path"])))
+        trajectory = data.get("trajectory")
+        if isinstance(trajectory, str):
+            moved["trajectory"] = os.path.join(folder, os.path.basename(trajectory))
+        return moved
+
+    def _no_reader(self, trajectory, saved_frame=True):
+        name = os.path.basename(trajectory)
+        shown = (
+            "the saved frame is shown without playback"
+            if saved_frame
+            else "it was not reopened"
+        )
+        self._later(
+            lambda: self.status(
+                f"{name} needs a plugin that reads it (for example MD Trajectory "
+                f"Viewer); {shown}.",
+                10000,
+            )
+        )
+
+    def _apply_restore(self, data, mol, beside_project=False):
+        """Reattach a file session when the files exist and the atom count matches.
+
+        Files missing at their saved paths are looked for again beside the project
+        once the host knows the project's path (the folder may have been moved).
+        """
+        found = self._restore_files(data)
+        if found is None:
+            if not beside_project:
+                self._later(lambda: self._restore_beside_project(data, mol))
+            return False
+        path, trajectory = found
+        if trajectory and api.reader_for(self.mw, trajectory) is None:
+            self._no_reader(trajectory)
             return False
         try:
             system, frames = self._read_files(path, trajectory)
@@ -920,9 +1022,23 @@ class Controller:
         ):
             self.session.set_whole(self.values["whole_molecules"])
             self.session.detached = True
+        else:
+            self.session.remember_host(_conformer_positions(mol))
         self._later(self._sync_panel)
         self._later(self._publish)
         return True
+
+    def _restore_beside_project(self, data, mol):
+        """Second try of a restore, with the files in the loaded project's folder."""
+        if host.current_molecule(self.mw) is not mol:
+            return
+        s = self.session
+        if s is not None and s.mol is mol and s.path:
+            return
+        moved = self._beside_project(data)
+        if moved is not None and self._apply_restore(moved, mol, beside_project=True):
+            self.refresh()
+            self.status(f"Reopened {self.session.title} from the project's folder.")
 
     def shutdown(self):
         from .panel import close_panel
