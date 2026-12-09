@@ -75,7 +75,9 @@ class FrameSource:
 
 
 class ArrayFrames(FrameSource):
-    def __init__(self, frames, boxes=None, default_box=None, titles=None, default_origin=None):
+    def __init__(
+        self, frames, boxes=None, default_box=None, titles=None, default_origin=None
+    ):
         self.frames = np.ascontiguousarray(frames, dtype=np.float32)
         self.titles = titles
         self.n_frames = int(self.frames.shape[0])
@@ -98,6 +100,74 @@ class ArrayFrames(FrameSource):
         if not self.titles or index >= len(self.titles):
             return ""
         return self.titles[index] or ""
+
+
+class ExternalFrames(FrameSource):
+    """Frames from another plugin's reader, checked against the topology.
+
+    The reader's own cell wins; frames without one fall back to the topology's cell.
+    """
+
+    def __init__(self, source, n_atoms, fallback_box=None, fallback_origin=None):
+        self.source = source
+        self.n_atoms = int(n_atoms)
+        self.n_frames = int(getattr(source, "n_frames", 0))
+        if int(getattr(source, "n_atoms", n_atoms)) != self.n_atoms:
+            raise FormatError(
+                f"the trajectory has {getattr(source, 'n_atoms', '?')} atoms, "
+                f"the structure {self.n_atoms}"
+            )
+        if self.n_frames < 1:
+            raise FormatError("the trajectory has no frames")
+        own = getattr(source, "default_box", None)
+        self.default_box = own if own is not None else fallback_box
+        self.default_origin = (
+            getattr(source, "default_origin", None)
+            if own is not None
+            else fallback_origin
+        )
+
+    def read_frame(self, index):
+        positions, box = self.source.read_frame(index)
+        positions = np.ascontiguousarray(positions, dtype=np.float32)
+        if positions.shape != (self.n_atoms, 3):
+            raise FormatError(
+                f"frame {index + 1} has shape {positions.shape}, "
+                f"expected ({self.n_atoms}, 3)"
+            )
+        return positions, box if box is not None else self.default_box
+
+    def title(self, index):
+        fn = getattr(self.source, "title", None)
+        return fn(index) if callable(fn) else ""
+
+    def time(self, index):
+        fn = getattr(self.source, "time", None)
+        return fn(index) if callable(fn) else None
+
+    def close(self):
+        fn = getattr(self.source, "close", None)
+        if callable(fn):
+            fn()
+
+
+def open_with_trajectory(topology, trajectory, opener):
+    """(System, frames) for a structure file whose coordinates come from a reader."""
+    system, frames = open_structure(topology)
+    try:
+        source = opener(trajectory, system.n_atoms)
+        try:
+            external = ExternalFrames(
+                source, system.n_atoms, frames.default_box, frames.default_origin
+            )
+        except Exception:
+            close = getattr(source, "close", None)
+            if callable(close):
+                close()
+            raise
+    finally:
+        frames.close()
+    return system, external
 
 
 def decode_title(raw):

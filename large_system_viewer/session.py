@@ -19,11 +19,12 @@ _CACHE_FRAMES = 8
 
 
 class Session:
-    def __init__(self, system, frames, mode, path=None, mol=None):
+    def __init__(self, system, frames, mode, path=None, mol=None, trajectory_path=None):
         self.system = system
         self.frames = frames
         self.mode = mode
         self.path = path
+        self.trajectory_path = trajectory_path  # coordinates read by another plugin
         self.mol = mol  # host molecule (None in view-only mode)
         self.index = 0
         self.committed_index = 0
@@ -40,6 +41,11 @@ class Session:
 
     @property
     def title(self):
+        if self.path and self.trajectory_path:
+            return (
+                f"{os.path.basename(self.path)} + "
+                f"{os.path.basename(self.trajectory_path)}"
+            )
         if self.path:
             return os.path.basename(self.path)
         return "current molecule"
