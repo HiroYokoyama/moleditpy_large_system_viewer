@@ -9,7 +9,7 @@ try:
 except ImportError:  # pragma: no cover - numpy is a host dependency
     np = None
 
-from . import formats, host, settings
+from . import api, formats, host, settings
 from .session import MODE_CONFORMERS, MODE_HYBRID, MODE_VIEW_ONLY, Session
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ class Controller:
         self._playing = False
         self._direction = 1  # +1 forward, -1 backward (bounce)
         self._vdw = None
+        self.hub = None  # api.TrajectoryHub, attached by initialize()
 
     # ------------------------------------------------------------------ basics
 
@@ -115,6 +116,8 @@ class Controller:
         settings.save(self.values)
         if key in _DISPLAY_KEYS:
             self.refresh()
+        if key == "whole_molecules":
+            self._apply_whole()
         if key == "panel_mode":
             self._later(self._move_panel)
         elif key in ("show_toolbar", "toolbar_area"):
@@ -133,6 +136,8 @@ class Controller:
             settings.save(self.values)
             if any(k in _DISPLAY_KEYS for k in changed):
                 self.refresh()
+            if "whole_molecules" in changed:
+                self._apply_whole()
         self._sync_panel()
 
     def reset_settings(self):
@@ -177,7 +182,9 @@ class Controller:
         s = self.session
         if mol is None:
             if s is not None and s.mode == MODE_VIEW_ONLY:
-                self._render(s.positions(), s.box(), reset_camera=False, origin=s.origin())
+                self._render(
+                    s.positions(), s.box(), reset_camera=False, origin=s.origin()
+                )
             else:
                 camera = host.begin_scene(self.mw)
                 self.scene = None
@@ -248,6 +255,15 @@ class Controller:
             )
         host.end_scene(mw, camera, reset_camera=reset_camera)
 
+    def _apply_whole(self):
+        """Re-read the shown frame after the whole-molecules setting changed."""
+        s = self.session
+        if s is None or not s.path or s.detached:
+            return
+        if s.set_whole(self.values["whole_molecules"]):
+            self.pause(commit=False)
+            self.show_frame(s.index, commit=True)
+
     def refresh(self):
         """Redraw after a display setting changed."""
         if not self.fast_active() or self.session is None:
@@ -298,15 +314,21 @@ class Controller:
         self._sync_panel()
 
     def commit(self):
-        """Write the shown frame into the host molecule (no undo step, not 'modified')."""
+        """Settle on the shown frame.
+
+        Writes it into the host molecule (no undo step, not 'modified') and tells API
+        subscribers.  In view-only mode there is no host molecule, only the notice.
+        """
         s = self.session
-        if s is None or s.mode == MODE_VIEW_ONLY or s.mol is None or s.detached:
+        if s is None or s.detached:
             return
-        positions = s.positions()
-        host.store_positions(self.mw, s.mol, positions)
-        s.committed_index = s.index
-        if not self.fast_active():
-            host.redraw(self.mw)
+        if s.mode != MODE_VIEW_ONLY and s.mol is not None:
+            host.store_positions(self.mw, s.mol, s.positions())
+            s.committed_index = s.index
+            if not self.fast_active():
+                host.redraw(self.mw)
+        if s.path:
+            self._publish()
 
     def play(self):
         s = self.session
@@ -521,11 +543,23 @@ class Controller:
         self._close_session()
         self._sync_panel()
 
-    def _close_session(self):
+    def _close_session(self, publish=True):
+        """Close the session; publish=False when another one replaces it at once."""
+        had_file = self.session is not None and bool(self.session.path)
         if self.session is not None:
             self.session.close()
         self.session = None
         self.scene = None
+        if had_file and publish:
+            self._publish()
+
+    def _publish(self):
+        """Tell API subscribers (and the host molecule) what is shown now."""
+        s = self.session
+        if s is not None and s.mol is not None:
+            api.stamp_molecule(s.mol, api.describe(s))
+        if self.hub is not None:
+            self.hub._publish()
 
     # --------------------------------------------------------------- files
 
@@ -580,7 +614,8 @@ class Controller:
             return True
         if not host.check_unsaved(mw):
             return True
-        return self._open_session(path, use_fast, declined=large and not use_fast)
+        self._open_session(path, use_fast, declined=large and not use_fast)
+        return True
 
     def _clear_skip_later(self):
         try:
@@ -633,7 +668,50 @@ class Controller:
                 return mol
         return to_rdkit(system, frames.read(0))
 
-    def _open_session(self, path, use_fast, declined):
+    def open_trajectory(self, topology, trajectory=None, frame=0):
+        """API entry: a structure file, optionally with a trajectory from a reader."""
+        mw = self.mw
+        topology = os.path.abspath(topology)
+        trajectory = os.path.abspath(trajectory) if trajectory else None
+        if trajectory and api.reader_for(mw, trajectory) is None:
+            self._error(
+                f"No reader is registered for {os.path.basename(trajectory)}. "
+                "Install or enable the plugin that reads this format."
+            )
+            return False
+        for p in (topology, trajectory):
+            if p and not os.path.isfile(p):
+                self._error(f"File not found:\n{p}")
+                return False
+        try:
+            peek = formats.peek(topology)
+        except Exception as exc:  # noqa: BLE001 - shown to the user
+            self._error(f"Cannot open {os.path.basename(topology)}: {exc}")
+            return False
+        large = peek.n_atoms > int(self.values["switch_threshold"])
+        use_fast = self.fast_active() or (large and self.decide_switch(peek.n_atoms))
+        if not host.check_unsaved(mw):
+            return False
+        if not self._open_session(
+            topology, use_fast, declined=large and not use_fast, trajectory=trajectory
+        ):
+            return False
+        if 0 < int(frame) < self.session.n_frames:
+            self.show_frame(int(frame), commit=True)
+        return True
+
+    def _read_files(self, path, trajectory=None):
+        if not trajectory:
+            return formats.open_structure(path)
+        opener = api.reader_for(self.mw, trajectory)
+        if opener is None:
+            raise formats.FormatError(
+                f"no reader is registered for {os.path.basename(trajectory)}"
+            )
+        return formats.open_with_trajectory(path, trajectory, opener)
+
+    def _open_session(self, path, use_fast, declined, trajectory=None):
+        """Read the files and show them; False (after telling the user) on failure."""
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QApplication
 
@@ -641,28 +719,39 @@ class Controller:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             started = time.perf_counter()
-            system, frames = formats.open_structure(path)
+            system, frames = self._read_files(path, trajectory)
             mode = (
                 MODE_VIEW_ONLY
                 if (use_fast and system.n_atoms > int(self.values["host_link_limit"]))
                 else MODE_HYBRID
             )
-            mol = None
+            session = Session(
+                system,
+                frames,
+                mode,
+                path=path,
+                trajectory_path=trajectory,
+                whole=self.values["whole_molecules"],
+            )
             if mode == MODE_HYBRID:
-                mol = self._session_molecule(system, frames)
+                # From the session's frame, so a repaired (whole) frame 0 matches.
+                session.mol = self._session_molecule(system, session.positions(0))
         except Exception as exc:
             QApplication.restoreOverrideCursor()
-            logger.exception("Large System Viewer: cannot read %s", path)
-            self._error(f"Cannot open {os.path.basename(path)}:\n{exc}")
-            return True
+            name = os.path.basename(trajectory or path)
+            logger.exception("Large System Viewer: cannot read %s", trajectory or path)
+            self._error(f"Cannot open {name}:\n{exc}")
+            return False
 
         self._loading = True
         try:
             self.pause(commit=False)
             host.clear_document(mw)
-            self._close_session()
+            self._close_session(publish=False)
             self._declined = declined
-            self.session = Session(system, frames, mode, path=path, mol=mol)
+            self.session = session
+            mol = session.mol
+            api.stamp_molecule(mol, api.describe(session))
             if use_fast and not self.fast_active():
                 self._previous_style = host.current_style(mw)
                 self._auto_switched = True
@@ -684,6 +773,7 @@ class Controller:
         host.finish_file(mw, path)
         self._reset_view_later()
         self.show_panel(auto=True)
+        self._publish()
         seconds = time.perf_counter() - started
         extra = (
             " (view-only: too large for MoleditPy tools)"
@@ -691,14 +781,14 @@ class Controller:
             else ""
         )
         self.status(
-            f"Loaded {os.path.basename(path)}: {system.n_atoms} atoms, "
+            f"Loaded {self.session.title}: {system.n_atoms} atoms, "
             f"{frames.n_frames} frame(s) in {seconds:.1f} s{extra}",
             8000,
         )
         return True
 
     @staticmethod
-    def _session_molecule(system, frames):
+    def _session_molecule(system, positions):
         from rdkit import Chem
 
         from .system import to_rdkit
@@ -711,7 +801,7 @@ class Controller:
                 mol.RemoveAllConformers()
                 mol.AddConformer(conf, assignId=True)
             return mol
-        return to_rdkit(system, frames.read(0))
+        return to_rdkit(system, positions)
 
     @staticmethod
     def _later(fn, delay_ms=0):
@@ -766,11 +856,15 @@ class Controller:
         s = self.session
         if s is None or not s.path:
             return {}
-        return {
+        state = {
             "path": s.path,
             "frame": int(s.index),
             "representation": self.values["representation"],
         }
+        trajectory = getattr(s, "trajectory_path", None)
+        if trajectory:
+            state["trajectory"] = trajectory
+        return state
 
     def restore(self, data):
         """Project load handler.
@@ -790,18 +884,29 @@ class Controller:
     def _apply_restore(self, data, mol):
         """Reattach a file session when the file still exists and the atom count matches."""
         path = data["path"]
-        if not os.path.isfile(path):
+        trajectory = data.get("trajectory")
+        if not isinstance(trajectory, str):
+            trajectory = None
+        if not os.path.isfile(path) or (trajectory and not os.path.isfile(trajectory)):
             return False
         try:
-            system, frames = formats.open_structure(path)
+            system, frames = self._read_files(path, trajectory)
         except Exception:
             logger.warning("Large System Viewer: cannot reopen %s", path, exc_info=True)
             return False
         if system.n_atoms != mol.GetNumAtoms():
             frames.close()
             return False
-        self._close_session()
-        self.session = Session(system, frames, MODE_HYBRID, path=path, mol=mol)
+        self._close_session(publish=False)
+        self.session = Session(
+            system,
+            frames,
+            MODE_HYBRID,
+            path=path,
+            mol=mol,
+            trajectory_path=trajectory,
+            whole=self.values["whole_molecules"],
+        )
         frame = data.get("frame", 0)
         if isinstance(frame, int) and 0 <= frame < frames.n_frames:
             self.session.index = frame
@@ -809,9 +914,14 @@ class Controller:
         rep = data.get("representation")
         if rep in dict(settings.REPRESENTATIONS):
             self.values["representation"] = rep
-        if not self.session.host_matches_commit(mol):
+        if not self.session.host_matches_commit(mol) and not (
+            # A project saved with whole_molecules off holds the split frame.
+            self.session.set_whole(False) and self.session.host_matches_commit(mol)
+        ):
+            self.session.set_whole(self.values["whole_molecules"])
             self.session.detached = True
         self._later(self._sync_panel)
+        self._later(self._publish)
         return True
 
     def shutdown(self):
@@ -819,6 +929,8 @@ class Controller:
 
         self.pause(commit=False)
         self._close_session()
+        if self.hub is not None:
+            self.hub._detach()
         close_panel(self)
         if self.toolbar is not None:
             try:

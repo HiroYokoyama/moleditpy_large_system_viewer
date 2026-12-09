@@ -1,6 +1,6 @@
 # Large System Viewer Design
 
-Status: v0.1.0 (2026-11-26)
+Status: v0.6.0 (2026-12-09); first written for v0.1.0 (2026-11-26)
 
 A MoleditPy plugin that displays large systems (proteins, solvated MD boxes) and plays
 trajectories without the cost of the standard 3D styles. It needs no changes to the host
@@ -53,6 +53,8 @@ large_system_viewer/
   panel.py      settings tabs (window or dock), toolbar and the switch question
   wheel_guard.py  value fields take the wheel only when focused (as in ORCA Input Generator Pro)
   settings.py   plugin settings (settings.json)
+  api.py        the trajectory API for other plugins (reader table, hub, molecule property)
+  pbc.py        keeping molecules whole across the periodic box
 ```
 
 Dependencies on host internals are confined to `host.py`, so a host refactor has one
@@ -116,6 +118,27 @@ otherwise the host loads it.
 - If the host changes the coordinates while paused (3D editing, for example), the session
   detaches from the trajectory and playback is disabled.
 
+### 3.4 Trajectory API (v0.6.0)
+
+Specified for plugin authors in [docs/TRAJECTORY_API.md](docs/TRAJECTORY_API.md).
+
+- Two attributes on the main window, so no plugin imports this package:
+  `moleditpy_trajectory_readers` (a dict, created by whichever side comes first) and
+  `moleditpy_trajectory` (`api.TrajectoryHub`, installed by `initialize()`). A plugin
+  reload installs a new hub that takes over the earlier hub's subscribers and detaches it.
+- `Controller.open_trajectory(topology, trajectory, frame)` reads the topology with the
+  plugin's own readers and the coordinates through the registered reader
+  (`formats.open_with_trajectory`). `formats.ExternalFrames` wraps the reader's source:
+  it checks the atom count and every frame's shape, converts to float32 and falls back
+  to the topology's cell. The session records `trajectory_path`.
+- `Controller.commit()` is the one place a frame is settled. It writes the host
+  molecule (hybrid mode) and publishes: the molecule property `moleditpy_trajectory`
+  is restamped and subscribers are called. Playback ticks do not commit, so subscribers
+  are never called per frame. Closing a file session publishes None, except when a
+  new session replaces it at once.
+- Sessions without a file (conformers of an editor molecule) publish nothing:
+  `current()` is about files.
+
 ## 4. Rendering
 
 - Representations: Ball and Stick / Spacefill / Licorice / Ribbon / Ribbon + Ligands.
@@ -148,7 +171,18 @@ otherwise the host loads it.
   name and, for ions, the residue name.
 - Bonds: distance test on the first frame (`d < r_i + r_j + 0.4 Å`, each hydrogen keeps only
   its nearest partner) plus PDB CONECT records. Bonds are not recomputed for later frames.
-  Periodic boundaries are ignored.
+  Periodic boundaries are ignored when finding them, so the first frame should hold whole
+  molecules.
+- Whole molecules (`pbc.py`, v0.6.0): MD output wraps atoms into the box. For file
+  sessions with `whole_molecules` on, `Session.frame()` checks whether any bond vector
+  exceeds half a cell vector (fractional coordinates) and, only then, moves atoms to the
+  periodic image nearest their bonded parent, breadth first from one root per molecule.
+  The BFS levels depend only on the bonds and are built on the first split frame; each
+  level is one vectorised numpy step, so water costs one step and a protein chain one
+  step per bond along its longest path. Repaired frames are cached like raw ones. The host
+  molecule of a new session is built from the repaired frame 0, so the commit check does
+  not detach it; a project saved with the setting off is restored with it off for that
+  session. Conformer sessions (editor molecules) are never repaired.
 
 ## 6. UI (toolbar and settings)
 
@@ -182,8 +216,9 @@ value.
 
 - Plugin settings live in `settings.json` beside the package.
 - A project (`.pmeprj`) stores the session's file path, frame number and representation for
-  sessions opened from a file. On load the session is restored when the file exists and the
-  atom count matches. The trajectory itself is not stored.
+  sessions opened from a file, and the trajectory path when a reader supplied the frames.
+  On load the session is restored when the files exist, a reader for the trajectory is
+  registered and the atom count matches. The trajectory itself is not stored.
 
 ## 8. Known limitations
 
@@ -193,7 +228,8 @@ value.
   guarded and explain this instead of writing an incomplete file (a pure ribbon exports).
 - PDB serial numbers have five columns, so CONECT records of PDB files above 99,999 atoms are
   ignored and only the distance test is used.
-- Bonds are fixed from the first frame. Bonds across periodic boundaries are not drawn.
+- Bonds are fixed from the first frame; a bond split by the box in that frame is not found.
+  Later frames are repaired along the bonds (see 5).
 - In view-only mode host measurement, MOL/XYZ export and other plugins are unavailable.
-- Binary trajectories (XTC, DCD) and secondary-structure assignment for MD output (DSSP)
-  are not supported.
+- Binary trajectories (XTC, TRR, DCD) are read only through reader plugins (the MD
+  Trajectory Viewer). Secondary-structure assignment for MD output (DSSP) is not supported.

@@ -10,12 +10,13 @@ import logging
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "Large System Viewer"
-PLUGIN_VERSION = "0.5.0"
+PLUGIN_VERSION = "0.6.0"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Fast display of large systems: proteins (ribbons), solvated MD boxes and "
     "multi-frame PDB/GRO/XYZ/SDF trajectories with playback, periodic boxes and a "
-    "Large System (Fast) 3D style."
+    "Large System (Fast) 3D style. Other plugins can add trajectory readers and "
+    "follow the open files through the moleditpy_trajectory API."
 )
 PLUGIN_CATEGORY = "Visualization"
 PLUGIN_TAGS = ["Visualization", "File", "MD"]
@@ -72,5 +73,9 @@ def initialize(context):
     context.register_load_handler(controller.restore)
     context.register_document_reset_handler(controller.document_reset)
 
+    if mw is not None:
+        from . import api
+
+        controller.hub = api.install(mw, controller)
     host.install_molecule_hook(mw, controller.on_new_molecule)
     host.install_export_guard(mw, controller.export_blocked)

@@ -8,6 +8,11 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 0.6.0 — 2026-12-09
+
+- New Trajectory API (version 1) for other plugins, documented in `docs/TRAJECTORY_API.md`. Plugins add trajectory readers to `mw.moleditpy_trajectory_readers` by extension; the viewer then opens a structure file together with a trajectory file (for example `md.gro` + `md.xtc`) and plays its frames. `mw.moleditpy_trajectory` is a hub for opening a structure and trajectory, asking what is shown (`current()`) and subscribing to changes. The shown frame is also written to the host molecule as the `moleditpy_trajectory` property. Projects save the trajectory path and reopen it through the registered reader.
+- Molecules are kept whole across the periodic box: a bond that crosses the box in a frame is repaired by shifting atoms by whole box vectors, so wrapped MD output no longer draws bonds across the cell. On by default; turn it off with "Keep molecules whole across the box" in the Box settings.
+
 ## 0.5.0 — 2026-11-30
 
 - **Wrong results, 0.4.0: a malformed `moleditpy_cell` record could draw the wrong box.** A present `pbc` that was not exactly three booleans, or a present `origin` that was not three finite numbers, silently fell back to fully periodic / zero origin, so the drawn cell could claim periodicity the record did not have. Such records are now rejected instead of being read with defaults.

@@ -81,7 +81,7 @@ GROUP_KEYS = {
         "ribbon_coil_width",
         "ribbon_subdivide",
     ),
-    "box": ("show_box", "box_color", "box_line_width"),
+    "box": ("show_box", "box_color", "box_line_width", "whole_molecules"),
     "behaviour": (
         "large_action",
         "switch_threshold",
@@ -690,6 +690,13 @@ class SettingsPanel(_Playback, QWidget):
         form.addRow(self._check("show_box", "Show periodic box"))
         form.addRow("Colour:", self._color("box_color"))
         form.addRow("Line width:", self._dspin("box_line_width", 0.5, 20.0, 0.5))
+        whole = self._check("whole_molecules", "Keep molecules whole across the box")
+        whole.setToolTip(
+            "MD programs often write atoms wrapped into the box, splitting molecules "
+            "on its faces. This moves each atom next to the atoms it is bonded to, "
+            "so no bond is drawn across the box."
+        )
+        form.addRow(whole)
         box.addLayout(form)
         self._add_reset(box, "box")
         return page

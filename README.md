@@ -42,8 +42,15 @@ Repo: [https://github.com/HiroYokoyama/moleditpy_large_system_viewer](https://gi
   are drawn and can be switched off; colour and line width are settings. A
   `moleditpy_cell` record's origin is honoured, so a cell that does not start
   at the coordinate origin is drawn where it belongs.
+- **Molecules kept whole**: MD programs write atoms wrapped into the box, splitting the
+  molecules on its faces. Frames of a file with a box are repaired along the bonds, so
+  no bond is drawn across the box (Box tab, on by default).
 - **MoleditPy appearance**: radii, bond colour, CPK colours, lighting and background follow
   MoleditPy's 3D settings, or the plugin's own values when you turn that off.
+- **Trajectory API for other plugins**: plugins can add trajectory formats (the
+  [MD Trajectory Viewer](https://github.com/HiroYokoyama/moleditpy_md_trajectory_viewer)
+  adds GROMACS XTC/TRR and DCD), open a structure with a trajectory, and follow the
+  open files and frame. See [API for other plugins](#api-for-other-plugins).
 - **Works with the CIF Viewer**: CIF supercells above the threshold are offered the Fast style
   and keep the CIF Viewer's cell overlays.
 
@@ -80,7 +87,7 @@ reacts to the mouse wheel only after you click it, so scrolling never changes a 
 | Structure | representation, frames per second, step, loop, play back and forth |
 | Appearance | use MoleditPy appearance settings, ball atom scale, ball bond radius, spacefill scale, licorice radius, colour bonds by atom, bond colour, specular, specular power, show hydrogens, show water, atom opacity, ligand style for Ribbon + Ligands |
 | Ribbon | colour by (secondary structure / rainbow / chain / single colour), helix, sheet, coil and single colours, helix/sheet width, coil width, smoothness, opacity |
-| Box | show box, colour, line width |
+| Box | show box, colour, line width, keep molecules whole across the box |
 | Behaviour | large-structure action (ask / always switch / keep), threshold, restore the previous style for small structures, view-only limit, settings in a window or the right-hand panel, open the settings for a large structure, show the toolbar, toolbar at the bottom or top |
 
 Projects (`.pmeprj`) remember the trajectory file, frame and representation, and reattach
@@ -96,14 +103,80 @@ the trajectory on load when the file is still there.
 - Atom labels, aromatic rings and stereo labels are not drawn in the Fast style. Double and
   triple bonds known from an SDF file or the MoleditPy molecule are drawn as parallel
   cylinders; aromatic bonds, and all bonds found by distance, are drawn as single bonds.
-- Bonds come from the first frame (distance test plus PDB `CONECT`); bonds across periodic
-  boundaries are not drawn.
+- Bonds come from the structure's first frame (distance test plus PDB `CONECT`), so
+  that frame should hold whole molecules (GROMACS `.gro` output does). Later frames
+  split by the box are repaired along those bonds; a bond across the box in the first
+  frame itself is not found.
 - Secondary structure comes from PDB `HELIX`/`SHEET` records; MD output without them is
-  drawn as coil. Binary trajectories (XTC, DCD) are not read.
+  drawn as coil. Binary trajectories (XTC, TRR, DCD) need a reader plugin such as the
+  MD Trajectory Viewer.
 - Editing coordinates in 3D (3D Drag) detaches the structure from its trajectory; reopen
   the file to play it again.
 
 See [DESIGN.md](DESIGN.md) for the design and measurements.
+
+---
+
+## API for other plugins
+
+The Large System Viewer offers a small, import-free API (version 1) on MoleditPy's
+main window. Any plugin, including third-party ones, can use it with `getattr`; the
+full specification, with complete examples and testing advice, is in
+[docs/TRAJECTORY_API.md](docs/TRAJECTORY_API.md).
+
+| Attribute on the main window | What it is for |
+|---|---|
+| `moleditpy_trajectory_readers` | `dict` of extension -> reader: add trajectory formats |
+| `moleditpy_trajectory` | the hub: open files, read what is open, subscribe to changes |
+
+**Add a format.** A reader is `reader(path, n_atoms)` returning an object with
+`n_frames`, `n_atoms` and `read_frame(i) -> (positions [n_atoms, 3] in Angstrom, box)`,
+where box is a 3x3 matrix of cell vectors (rows) or None. `title(i)`, `time(i)` (ps),
+`default_box` and `close()` are optional.
+
+```python
+def initialize(context):
+    mw = context.get_main_window()
+    readers = getattr(mw, "moleditpy_trajectory_readers", None)
+    if not isinstance(readers, dict):
+        readers = {}
+        setattr(mw, "moleditpy_trajectory_readers", readers)
+    readers[".npy"] = open_npy  # open_npy(path, n_atoms) -> frame source
+```
+
+**Open files.** The structure file (`.gro`, `.pdb`, `.xyz`, `.sdf`) gives the atoms,
+residues and bonds; the trajectory gives the coordinates.
+
+```python
+hub = getattr(mw, "moleditpy_trajectory", None)
+if hub is not None and getattr(hub, "api_version", 0) >= 1:
+    hub.open("/data/conf.gro", "/data/traj.xtc", frame=0)  # True when shown
+```
+
+**Follow what is open.** `hub.current()` returns None or a dict:
+
+```python
+{
+    "api_version": 1,
+    "source": "large_system_viewer",
+    "topology": "/data/conf.gro",
+    "trajectory": "/data/traj.xtc",  # None when the structure file holds the frames
+    "n_atoms": 3302,
+    "n_frames": 21,
+    "frame": 4,  # 0-based
+    "time_ps": 200.0,  # None when the file records no time
+    "mode": "hybrid",  # or "view_only" above the view-only limit
+}
+```
+
+`hub.subscribe(callback)` calls `callback(info)` when a file opens, when a frame is
+committed (paused, stepped, slider released) and with None when it closes, not on
+every frame while playing. In hybrid mode the same dict is stored as JSON in the
+molecule property `moleditpy_trajectory`. Projects remember the trajectory and reopen
+it through its reader.
+
+Within version 1 only additions are made (new optional members and keys); a breaking
+change would raise `api_version`. Names starting with `_` are internal.
 
 ---
 

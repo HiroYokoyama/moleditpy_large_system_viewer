@@ -81,6 +81,7 @@ DEFAULTS = {
     "show_box": True,
     "box_color": "#FFC107",
     "box_line_width": 2.0,
+    "whole_molecules": True,  # repair molecules split by the box in file frames
     # Playback
     "fps": 10,
     "stride": 1,
