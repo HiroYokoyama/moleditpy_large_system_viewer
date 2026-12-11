@@ -8,6 +8,13 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.0.3 — 2026-12-11
+
+- With a dark palette the playback symbols are blended slightly toward the
+  window background, so they no longer look brighter than the neighbouring
+  Save GIF and Settings text. Light palettes keep their native icons. Thanks to
+  @13ray0914 (#10).
+
 ## 1.0.2 — 2026-12-11
 
 - The playback buttons (first, previous, play/pause, next, last) are now
