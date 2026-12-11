@@ -210,6 +210,7 @@ def test_playback_icons_follow_palette_and_play_state(controller, qapp):
     dark = QPalette(light)
     dark.setColor(QPalette.ColorRole.Button, QColor("#242424"))
     dark.setColor(QPalette.ColorRole.ButtonText, QColor("white"))
+    dark.setColor(QPalette.ColorRole.Window, QColor("#1e1e1e"))
 
     def icon_image(view, button):
         size = view.iconSize() if view is controller.toolbar else button.iconSize()
@@ -238,13 +239,13 @@ def test_playback_icons_follow_palette_and_play_state(controller, qapp):
         ]
         for view in views:
             for button in view.buttons.values():
-                assert opaque_colors(icon_image(view, button)) == {"#ffffff"}
+                assert opaque_colors(icon_image(view, button)) == {"#dddddd"}
 
         controller.playing = True
         for view, play_image in zip(views, dark_play):
             view.sync()
             pause_image = icon_image(view, view.buttons["play"])
-            assert opaque_colors(pause_image) == {"#ffffff"}
+            assert opaque_colors(pause_image) == {"#dddddd"}
             assert pause_image != play_image
 
         qapp.setPalette(light)
