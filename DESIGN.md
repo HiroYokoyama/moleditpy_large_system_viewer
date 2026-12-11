@@ -1,6 +1,6 @@
 # Large System Viewer Design
 
-Status: v1.0.2 (2026-12-11); first written for v0.1.0 (2026-11-26)
+Status: v1.0.3 (2026-12-11); first written for v0.1.0 (2026-11-26)
 
 A MoleditPy plugin that displays large systems (proteins, solvated MD boxes) and plays
 trajectories without the cost of the standard 3D styles. It needs no changes to the host
