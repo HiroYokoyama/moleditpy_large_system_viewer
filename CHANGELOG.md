@@ -8,6 +8,14 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.0.2 — 2026-12-11
+
+- The playback buttons (first, previous, play/pause, next, last) are now
+  visible with a dark palette. Some Qt styles supplied dark media icons even on
+  dark buttons; the icons now take the button's text colour and follow palette
+  and style changes, keeping the toolbar's larger icon size. Thanks to
+  @13ray0914 (#8).
+
 ## 1.0.1 — 2026-12-09
 
 - A `moleditpy_cell` record is read only when its format version is 1. A record
