@@ -357,6 +357,16 @@ class _PlaybackButton(QToolButton):
         foreground = palette.buttonText().color()
         if foreground.lightness() > palette.button().color().lightness():
             # Some Qt styles return dark media glyphs even with a dark palette.
+            # Filled symbols look brighter than adjacent text at the same color.
+            background = palette.window().color()
+            foreground = QColor(
+                *(
+                    round(0.85 * text + 0.15 * window)
+                    for text, window in zip(
+                        foreground.getRgb()[:3], background.getRgb()[:3]
+                    )
+                )
+            )
             tinted = QIcon()
             sizes = icon.availableSizes() or [self.iconSize(), self.iconSize() * 4]
             for size in sizes:
