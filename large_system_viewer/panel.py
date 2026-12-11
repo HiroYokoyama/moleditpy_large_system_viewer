@@ -3,8 +3,8 @@
 import logging
 import os
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -335,11 +335,49 @@ def save_gif(controller, parent=None):
 # ------------------------------------------------------------------ shared logic
 
 
+class _PlaybackButton(QToolButton):
+    def __init__(self, media_icon: QStyle.StandardPixmap):
+        super().__init__()
+        self._media_icon = media_icon
+        self._update_icon()
+
+    def set_media_icon(self, media_icon: QStyle.StandardPixmap) -> None:
+        if media_icon != self._media_icon:
+            self._media_icon = media_icon
+            self._update_icon()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange):
+            self._update_icon()
+
+    def _update_icon(self) -> None:
+        icon = self.style().standardIcon(self._media_icon, widget=self)
+        palette = self.palette()
+        foreground = palette.buttonText().color()
+        if foreground.lightness() > palette.button().color().lightness():
+            # Some Qt styles return dark media glyphs even with a dark palette.
+            tinted = QIcon()
+            sizes = icon.availableSizes() or [self.iconSize(), self.iconSize() * 4]
+            for size in sizes:
+                pixmap = icon.pixmap(size, 1.0)
+                if pixmap.isNull():
+                    continue
+                with QPainter(pixmap) as painter:
+                    painter.setCompositionMode(
+                        QPainter.CompositionMode.CompositionMode_SourceIn
+                    )
+                    painter.fillRect(pixmap.rect(), foreground)
+                tinted.addPixmap(pixmap)
+            if not tinted.isNull():
+                icon = tinted
+        self.setIcon(icon)
+
+
 class _Playback:
     """Frame navigation shared by the settings and the toolbar."""
 
     def _make_buttons(self, add):
-        style = self.style()
         slots = {
             "first": lambda: self._goto(0),
             "prev": lambda: self.controller.step(-1),
@@ -349,8 +387,7 @@ class _Playback:
         }
         self.buttons = {}
         for name, icon, tip in _PLAYBACK_BUTTONS:
-            button = QToolButton()
-            button.setIcon(style.standardIcon(icon))
+            button = _PlaybackButton(icon)
             button.setToolTip(tip)
             button.setAutoRaise(True)
             button.clicked.connect(slots[name])
@@ -427,7 +464,7 @@ class _Playback:
             if c.playing
             else QStyle.StandardPixmap.SP_MediaPlay
         )
-        self.buttons["play"].setIcon(self.style().standardIcon(icon))
+        self.buttons["play"].set_media_icon(icon)
         combo = self.representation
         combo.setCurrentIndex(max(0, combo.findData(c.values["representation"])))
 

@@ -8,7 +8,7 @@ pytest.importorskip("PySide6.QtWidgets")
 np = pytest.importorskip("numpy")
 
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QColor, QPalette, QWheelEvent
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -189,6 +189,72 @@ def test_toolbar_follows_session_and_setting(controller):
     controller.session = None  # File > New
     panel.sync_toolbar(controller)
     assert bar.isHidden()
+
+
+def test_playback_icons_follow_palette_and_play_state(controller, qapp):
+    controller.session = SimpleNamespace(
+        title="Test trajectory",
+        n_atoms=3,
+        n_frames=3,
+        index=0,
+        can_play=True,
+        mode="hybrid",
+        detached=False,
+        box=lambda: None,
+        frame_title=lambda: "",
+    )
+    original_palette = qapp.palette()
+    light = QPalette(original_palette)
+    light.setColor(QPalette.ColorRole.Button, QColor("white"))
+    light.setColor(QPalette.ColorRole.ButtonText, QColor("black"))
+    dark = QPalette(light)
+    dark.setColor(QPalette.ColorRole.Button, QColor("#242424"))
+    dark.setColor(QPalette.ColorRole.ButtonText, QColor("white"))
+
+    def icon_image(view, button):
+        size = view.iconSize() if view is controller.toolbar else button.iconSize()
+        return button.icon().pixmap(size).toImage()
+
+    def opaque_colors(image):
+        return {
+            image.pixelColor(x, y).name()
+            for x in range(image.width())
+            for y in range(image.height())
+            if image.pixelColor(x, y).alpha() == 255
+        }
+
+    try:
+        qapp.setPalette(light)
+        panel.sync_toolbar(controller)
+        panel.show_panel(controller)
+        views = (controller.toolbar, controller.panel)
+        light_play = [icon_image(view, view.buttons["play"]) for view in views]
+
+        qapp.setPalette(dark)
+        qapp.processEvents()
+        dark_play = [icon_image(view, view.buttons["play"]) for view in views]
+        assert [image.size() for image in dark_play] == [
+            image.size() for image in light_play
+        ]
+        for view in views:
+            for button in view.buttons.values():
+                assert opaque_colors(icon_image(view, button)) == {"#ffffff"}
+
+        controller.playing = True
+        for view, play_image in zip(views, dark_play):
+            view.sync()
+            pause_image = icon_image(view, view.buttons["play"])
+            assert opaque_colors(pause_image) == {"#ffffff"}
+            assert pause_image != play_image
+
+        qapp.setPalette(light)
+        qapp.processEvents()
+        controller.playing = False
+        for view, play_image in zip(views, light_play):
+            view.sync()
+            assert icon_image(view, view.buttons["play"]) == play_image
+    finally:
+        qapp.setPalette(original_palette)
 
 
 def test_reset_keys_restores_only_the_group(monkeypatch):
