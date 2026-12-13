@@ -5,7 +5,7 @@ title: "Large System Viewer for MoleditPy"
 authors:
   - family-names: "Yokoyama"
     given-names: "Hiromichi"
-version: "1.0.6"
+version: "1.0.7"
 date-released: "2026-12-14"
 license: "LGPL-3.0-or-later"
 repository-code: "https://github.com/HiroYokoyama/moleditpy_large_system_viewer"

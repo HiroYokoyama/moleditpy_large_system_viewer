@@ -8,6 +8,12 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.0.7 — 2026-12-14
+
+- Metadata release: version bump to refresh the Zenodo record so it picks up
+  the CITATION.cff author metadata added in 1.0.6. No code or behaviour
+  changes.
+
 ## 1.0.6 — 2026-12-14
 
 - Metadata release: added CITATION.cff so Zenodo records list the
