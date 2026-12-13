@@ -3,6 +3,7 @@
 [![CI](https://github.com/HiroYokoyama/moleditpy_large_system_viewer/actions/workflows/test.yml/badge.svg)](https://github.com/HiroYokoyama/moleditpy_large_system_viewer/actions/workflows/test.yml)
 [![MoleditPy](https://img.shields.io/badge/MoleditPy->=5.0.0-3577F7)](https://github.com/HiroYokoyama/python_molecular_editor)
 [![GitHub tag](https://img.shields.io/github/v/tag/HiroYokoyama/moleditpy_large_system_viewer?label=version)](https://github.com/HiroYokoyama/moleditpy_large_system_viewer/tags)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25158936.svg)](https://doi.org/10.5281/zenodo.25158936)
 
 A **MoleditPy** plugin for large systems: proteins drawn as ribbons, solvated MD boxes of
 hundreds of thousands of atoms, and multi-frame PDB / GRO / XYZ / SDF trajectories with
