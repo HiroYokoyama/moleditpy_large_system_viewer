@@ -8,6 +8,10 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.0.4 — 2026-12-14
+
+- Metadata release: Zenodo DOI archiving enabled. No code or behaviour changes.
+
 ## 1.0.3 — 2026-12-11
 
 - With a dark palette the playback symbols are blended slightly toward the
