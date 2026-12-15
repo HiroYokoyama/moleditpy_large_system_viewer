@@ -124,6 +124,7 @@ def test_settings_are_tabs_in_a_window_or_dock(controller):
     tabs = controller.panel.tabs
     assert [tabs.tabText(i) for i in range(tabs.count())] == [
         "Structure",
+        "Selections",
         "Appearance",
         "Ribbon",
         "Box",

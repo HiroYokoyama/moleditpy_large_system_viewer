@@ -91,6 +91,37 @@ def redraw(mw):
         v3d.draw_molecule_3d(mol)
 
 
+def view_from_axis(mw, axis):
+    """Look down from a positive Cartesian axis while keeping the current zoom."""
+    p = plotter(mw)
+    if p is None:
+        return False
+    direction, up = {
+        "x": ((1, 0, 0), (0, 0, 1)),
+        "y": ((0, 1, 0), (0, 0, 1)),
+        "z": ((0, 0, 1), (0, 1, 0)),
+    }[axis]
+    camera = p.camera
+    focus = camera.focal_point
+    distance = camera.distance or 1.0
+    position = tuple(center + direction[i] * distance for i, center in enumerate(focus))
+    p.camera_position = (position, focus, up)
+    p.render()
+    return True
+
+
+def toggle_parallel_projection(mw):
+    p = plotter(mw)
+    if p is None:
+        return None
+    if p.camera.parallel_projection:
+        p.disable_parallel_projection()
+    else:
+        p.enable_parallel_projection()
+    p.render()
+    return bool(p.camera.parallel_projection)
+
+
 # ---------------------------------------------------------------- molecule hook
 
 

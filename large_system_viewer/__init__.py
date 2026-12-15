@@ -44,16 +44,18 @@ def initialize(context):
         return
 
     mw = context.get_main_window()
+    controller = Controller(context)
     previous = getattr(mw, _ACTIVE_ATTR, None) if mw is not None else None
     if previous is not None:
         try:
+            if getattr(previous, "session", None) is not None:
+                controller.take_over_session(previous)
             previous.shutdown()
         except Exception:
             logger.exception(
                 "Large System Viewer: shutting down the earlier load failed"
             )
 
-    controller = Controller(context)
     _controller = controller
     if mw is not None:
         setattr(mw, _ACTIVE_ATTR, controller)
@@ -69,6 +71,12 @@ def initialize(context):
         lambda *_args: controller.show_panel(),
         text="Large System Viewer Settings...",
     )
+    for axis in ("x", "y", "z"):
+        context.add_menu_action(
+            f"View/Along Axis/From +{axis.upper()}",
+            lambda *_args, axis=axis: controller.view_from_axis(axis),
+        )
+    context.add_menu_action("View/Orthoscopic View", controller.toggle_orthoscopic)
     context.register_save_handler(controller.state)
     context.register_load_handler(controller.restore)
     context.register_document_reset_handler(controller.document_reset)
@@ -79,3 +87,11 @@ def initialize(context):
         controller.hub = api.install(mw, controller)
     host.install_molecule_hook(mw, controller.on_new_molecule)
     host.install_export_guard(mw, controller.export_blocked)
+    if controller.session is not None:
+
+        def refresh_after_reload():
+            if getattr(mw, _ACTIVE_ATTR, None) is controller:
+                controller.refresh()
+                controller._sync_panel()
+
+        controller._later(refresh_after_reload)

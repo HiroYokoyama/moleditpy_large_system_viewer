@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover - numpy is a host dependency
     np = None
 
 from . import elements
-from .settings import RIBBON_REPRESENTATIONS, hex_to_rgb
+from .settings import RIBBON_REPRESENTATIONS, appearance, hex_to_rgb
 
 logger = logging.getLogger(__name__)
 
@@ -253,8 +253,8 @@ class FastScene:
     def __init__(self, plotter):
         self.plotter = plotter
         self.actors = {}
-        self._mol = None
-        self._mol_index = None
+        self._molecules = []  # (VTK molecule, atom indices)
+        self._surfaces = []
         self._ribbons = []  # (points polydata, atom index, filter, chain number)
         self._ribbon_guides = {}  # chain number -> CA rows in its polydata
         self._ribbon_fractions = {}  # chain number -> per-point position along chain
@@ -266,7 +266,7 @@ class FastScene:
 
     # ------------------------------------------------------------------ build
 
-    def build(self, system, positions, box, options, origin=None):
+    def build(self, system, positions, box, options, origin=None, selections=()):
         """(Re)create every actor. Returns the representation actually drawn."""
         vtk = _vtk()
         self.remove()
@@ -280,24 +280,68 @@ class FastScene:
         visible = np.ones(system.n_atoms, dtype=bool)
         if not options.get("show_hydrogens", True):
             visible &= system.numbers != 1
+        claimed = np.zeros(system.n_atoms, dtype=bool)
+        # Hide atoms belonging only to hidden groups. A visible group can still
+        # display its shared atoms when another group is switched off.
+        for selection in selections:
+            if not selection.visible:
+                claimed |= selection.mask
+        if claimed.any():
+            for selection in selections:
+                if selection.visible:
+                    claimed &= ~selection.mask
+        # The most recently defined display override wins on overlap.
+        for number, selection in reversed(tuple(enumerate(selections))):
+            if not selection.visible:
+                continue
+            variant = selection.representation
+            if variant == "default":
+                if rep in RIBBON_REPRESENTATIONS or (
+                    selection.color is None and selection.opacity == 100
+                ):
+                    continue
+                variant = rep
+            mask = selection.mask & visible & ~claimed
+            claimed |= selection.mask
+            if mask.any():
+                look = appearance(options, options.get("host_settings"), variant)
+                self._build_representation(
+                    vtk,
+                    system,
+                    positions,
+                    mask,
+                    variant,
+                    dict(options, atom_opacity=selection.opacity / 100),
+                    look,
+                    f"selection_{number}",
+                    color=selection.color,
+                )
+        visible &= ~claimed
         if not options.get("show_water", True):
             visible &= ~system.water_mask()
 
         if rep in RIBBON_REPRESENTATIONS:
-            self._build_ribbon(vtk, system, positions, options)
+            self._build_ribbon(vtk, system, positions, options, ~claimed)
             atom_mask = (
                 visible & system.ligand_mask() if rep == "ribbon_ligands" else None
             )
+            atom_rep = options.get("ligand_style", "ball_and_stick")
         else:
             atom_mask = visible
+            atom_rep = rep
         if atom_mask is not None and atom_mask.any():
-            self._build_atoms(vtk, system, positions, atom_mask, options)
+            self._build_representation(
+                vtk,
+                system,
+                positions,
+                atom_mask,
+                atom_rep,
+                options,
+                options["look"],
+                "atoms",
+            )
         if box is not None and options.get("show_box", True):
             self._build_box(vtk, box, options, origin)
-        for name, key in (("atoms", "atom_opacity"), ("ribbon", "ribbon_opacity")):
-            actor = self.actors.get(name)
-            if actor is not None:
-                actor.GetProperty().SetOpacity(float(options.get(key, 1.0)))
         return rep
 
     def _add(self, name, actor):
@@ -313,9 +357,28 @@ class FastScene:
         except TypeError:  # older PyVista without some keywords
             self.plotter.add_actor(actor, reset_camera=False, name=ACTOR_PREFIX + name)
 
-    def _build_atoms(self, vtk, system, positions, mask, options):
-        look = options["look"]
+    def _build_representation(
+        self, vtk, system, positions, mask, rep, options, look, name, color=None
+    ):
         index = np.flatnonzero(mask)
+        opacity = float(options.get("atom_opacity", 1.0))
+        if rep == "surface":
+            from .surface import Surface
+
+            surface = Surface(
+                index, options["vdw"][system.numbers[index]], look, opacity, color
+            )
+            surface.update(positions)
+            self._surfaces.append(surface)
+            self._add(name, surface.actor)
+        else:
+            actor = self._build_atoms(
+                vtk, system, positions, index, options, look, color
+            )
+            actor.GetProperty().SetOpacity(opacity)
+            self._add(name, actor)
+
+    def _build_atoms(self, vtk, system, positions, index, options, look, color=None):
         full_to_sub = np.full(system.n_atoms, -1, dtype=np.int64)
         full_to_sub[index] = np.arange(len(index))
 
@@ -356,15 +419,21 @@ class FastScene:
         mapper.SetAtomicRadiusScaleFactor(1.0)
         mapper.SetRenderBonds(bool(look.get("draw_bonds", True)))
         mapper.SetBondRadius(float(look.get("bond_radius", 0.1)))
-        if look.get("bond_by_atom", True):
+        if color is None and look.get("bond_by_atom", True):
             mapper.SetBondColorModeToDiscreteByAtom()
         else:
             mapper.SetBondColorModeToSingleColor()
-            mapper.SetBondColor(*[round(255 * c) for c in look["bond_color"]])
+            bond_color = hex_to_rgb(color) if color else look["bond_color"]
+            mapper.SetBondColor(*[round(255 * c) for c in bond_color])
         lut = vtk["vtkLookupTable"]()
         lut.SetNumberOfTableValues(_N_ELEMENTS)
         lut.SetRange(0, _N_ELEMENTS - 1)
-        for z, rgb in enumerate(options["colors"]):
+        colors = (
+            np.broadcast_to(hex_to_rgb(color), options["colors"].shape)
+            if color
+            else options["colors"]
+        )
+        for z, rgb in enumerate(colors):
             lut.SetTableValue(z, float(rgb[0]), float(rgb[1]), float(rgb[2]), 1.0)
         lut.Build()
         mapper.SetLookupTable(lut)
@@ -375,16 +444,15 @@ class FastScene:
         prop.SetSpecular(look.get("specular", 0.2))
         prop.SetSpecularPower(look.get("specular_power", 20.0))
         prop.SetLighting(look.get("lighting", True))
-        self._mol = mol
-        self._mol_index = index
-        self._add("atoms", actor)
+        self._molecules.append((mol, index))
+        return actor
 
-    def _build_ribbon(self, vtk, system, positions, options):
-        index = (
-            np.flatnonzero(~system.hetatm)
-            if system.hetatm is not None
-            else np.arange(system.n_atoms)
-        )
+    def _build_ribbon(self, vtk, system, positions, options, mask):
+        if system.hetatm is not None:
+            mask = mask & ~system.hetatm
+        index = np.flatnonzero(mask)
+        if not len(index):
+            return
         chains = [system.chains[i] if system.chains else "A" for i in index.tolist()]
         # One ribbon per chain, so that each chain can have its own colour.
         order = list(dict.fromkeys(chains))
@@ -418,6 +486,7 @@ class FastScene:
         look = options["look"]
         actor.GetProperty().SetSpecular(look.get("specular", 0.2))
         actor.GetProperty().SetSpecularPower(look.get("specular_power", 20.0))
+        actor.GetProperty().SetOpacity(float(options.get("ribbon_opacity", 1.0)))
         self._ribbon_append = append
         self._add("ribbon", actor)
 
@@ -542,11 +611,13 @@ class FastScene:
     def update(self, positions, box=None, origin=None):
         """Move the existing actors to new coordinates without rebuilding them."""
         vtk = _vtk()
-        if self._mol is not None:
-            target = vtk["vtk_to_numpy"](self._mol.GetAtomicPositionArray().GetData())
-            target[:] = positions[self._mol_index]
-            self._mol.GetAtomicPositionArray().Modified()
-            self._mol.Modified()
+        for mol, index in self._molecules:
+            target = vtk["vtk_to_numpy"](mol.GetAtomicPositionArray().GetData())
+            target[:] = positions[index]
+            mol.GetAtomicPositionArray().Modified()
+            mol.Modified()
+        for surface in self._surfaces:
+            surface.update(positions)
         for poly, index, ribbon, number in self._ribbons:
             target = vtk["vtk_to_numpy"](poly.GetPoints().GetData())
             target[:] = positions[index]
@@ -564,6 +635,10 @@ class FastScene:
             self._box_points.Modified()
 
     # ----------------------------------------------------------------- state
+
+    @property
+    def has_impostor_atoms(self):
+        return bool(self._molecules)
 
     def is_attached(self):
         """False once the plotter was cleared by someone else."""
@@ -584,8 +659,8 @@ class FastScene:
             except (AttributeError, RuntimeError, KeyError):
                 logger.debug("could not remove %s", name, exc_info=True)
         self.actors = {}
-        self._mol = None
-        self._mol_index = None
+        self._molecules = []
+        self._surfaces = []
         self._ribbons = []
         self._ribbon_guides = {}
         self._ribbon_fractions = {}

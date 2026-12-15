@@ -4,7 +4,7 @@ import logging
 import os
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QProgressDialog,
     QPushButton,
@@ -29,6 +30,8 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QToolBar,
     QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -582,6 +585,185 @@ def remove_stale_toolbars(mw, keep=None):
 # ------------------------------------------------------------------ settings
 
 
+class SelectionPanel(QWidget):
+    def __init__(self, controller):
+        super().__init__()
+        self.controller = controller
+        self._rows = {}
+        self._updating = False
+
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self.command = QLineEdit()
+        self.command.setPlaceholderText("resname POPC")
+        self.command.setAccessibleName("Selection expression")
+        self.command.setToolTip(
+            "Selectors: resname, resid, name, chain, element, water, all. Combine with 'and'."
+        )
+        self.command.returnPressed.connect(self._select)
+        row.addWidget(self.command)
+        add = QPushButton("Select")
+        add.clicked.connect(self._select)
+        row.addWidget(add)
+        layout.addLayout(row)
+
+        self.groups = QTreeWidget()
+        self.groups.setRootIsDecorated(False)
+        self.groups.setHeaderLabels(["Selection"])
+        self.groups.itemChanged.connect(self._set_visibility)
+        self.groups.currentItemChanged.connect(self._sync_display)
+        layout.addWidget(self.groups, 1)
+
+        self.display = QGroupBox("Selection display")
+        form = QFormLayout(self.display)
+        self.style = QComboBox()
+        for key, title in settings.SELECTION_REPRESENTATIONS:
+            self.style.addItem(title, key)
+        form.addRow("Representation", self.style)
+
+        self.opacity = QSpinBox()
+        self.opacity.setRange(1, 100)
+        self.opacity.setSuffix("%")
+        self.opacity.setKeyboardTracking(False)
+        self.opacity.setMinimumWidth(max(125, self.opacity.sizeHint().width() + 24))
+        form.addRow("Opacity", self.opacity)
+
+        self.color = QPushButton("Default")
+        self.color.setAccessibleName("Selection color")
+        self.color.clicked.connect(self._choose_color)
+        self.reset_color = QPushButton("Reset")
+        self.reset_color.setAccessibleName("Reset selection color")
+        self.reset_color.clicked.connect(lambda: self._apply(None))
+        colors = QHBoxLayout()
+        colors.addWidget(self.color, 1)
+        colors.addWidget(self.reset_color)
+        form.addRow("Color", colors)
+        self.style.currentIndexChanged.connect(self._apply_display)
+        self.opacity.valueChanged.connect(self._apply_display)
+        self.display.setEnabled(False)
+        layout.addWidget(self.display)
+
+        self.message = QLabel()
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        self.message.setWordWrap(True)
+        layout.addWidget(self.message)
+
+    def sync(self):
+        selections = getattr(self.controller, "named_selections", {})
+        self._updating = True
+        try:
+            for name in self._rows.keys() - selections.keys():
+                item = self._rows.pop(name)
+                self.groups.takeTopLevelItem(self.groups.indexOfTopLevelItem(item))
+            for name, selection in selections.items():
+                if name not in self._rows:
+                    item = QTreeWidgetItem(self.groups, [name])
+                    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    item.setToolTip(
+                        0, f"{selection.expression} ({selection.mask.sum():,} atoms)"
+                    )
+                    self._rows[name] = item
+                item = self._rows[name]
+                item.setCheckState(
+                    0,
+                    Qt.CheckState.Checked
+                    if selection.visible
+                    else Qt.CheckState.Unchecked,
+                )
+            if self.groups.currentItem() is None and self._rows:
+                self.groups.setCurrentItem(self.groups.topLevelItem(0))
+        finally:
+            self._updating = False
+        self._sync_display()
+
+    def _current_selection(self):
+        item = self.groups.currentItem()
+        if item is not None:
+            return self.controller.named_selections.get(item.text(0))
+
+    def _sync_display(self, *_items):
+        if self._updating:
+            return
+        selection = self._current_selection()
+        self.display.setEnabled(selection is not None)
+        if selection is None:
+            return
+        self._updating = True
+        try:
+            self.style.setCurrentIndex(self.style.findData(selection.representation))
+            self.opacity.setValue(selection.opacity)
+            ribbon = (
+                selection.representation == "default"
+                and self.controller.values["representation"]
+                in settings.RIBBON_REPRESENTATIONS
+                and self.controller.session.system.is_protein_capable()
+            )
+            self.opacity.setEnabled(not ribbon)
+            self.color.setEnabled(not ribbon)
+            self.reset_color.setEnabled(not ribbon and selection.color is not None)
+            tool_tip = "Choose a selection representation to customize ribbon groups."
+            self.opacity.setToolTip(tool_tip if ribbon else "")
+            self.color.setToolTip(tool_tip if ribbon else "")
+            swatch = QIcon()
+            if selection.color:
+                sample = QPixmap(14, 14)
+                sample.fill(QColor(selection.color))
+                swatch = QIcon(sample)
+            self.color.setIcon(swatch)
+            self.color.setText(selection.color or "Default")
+        finally:
+            self._updating = False
+
+    def _set_visibility(self, item, _column):
+        if self._updating:
+            return
+        selection = self.controller.named_selections[item.text(0)]
+        self.controller.set_selection_display(
+            selection.label,
+            selection.representation,
+            item.checkState(0) == Qt.CheckState.Checked,
+            selection.opacity,
+            selection.color,
+        )
+
+    def _apply_display(self, _value):
+        if not self._updating:
+            self._apply(self._current_selection().color)
+
+    def _apply(self, color):
+        selection = self._current_selection()
+        self.controller.set_selection_display(
+            selection.label,
+            self.style.currentData(),
+            selection.visible,
+            self.opacity.value(),
+            color,
+        )
+
+    def _choose_color(self):
+        selection = self._current_selection()
+        variant = self.style.currentData()
+        if variant == "default":
+            variant = self.controller.values["representation"]
+        default = settings.SURFACE_COLOR if variant == "surface" else "#7F7F7F"
+        color = QColorDialog.getColor(
+            QColor(selection.color or default), self, "Selection Color"
+        )
+        if color.isValid():
+            self._apply(color.name())
+
+    def _select(self):
+        try:
+            selection = self.controller.select(self.command.text())
+        except ValueError as exc:
+            self.message.setText(str(exc))
+            return
+        self.message.clear()
+        self.command.clear()
+        self.sync()
+        self.groups.setCurrentItem(self._rows[selection.label])
+
+
 class SettingsPanel(_Playback, QWidget):
     def __init__(self, controller, parent=None):
         super().__init__(parent)
@@ -593,8 +775,10 @@ class SettingsPanel(_Playback, QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.tabs = QTabWidget()
         self.tabs.setUsesScrollButtons(True)
+        self.selection_panel = SelectionPanel(controller)
         for title, builder in (
             ("Structure", self._structure_tab),
+            ("Selections", lambda: self.selection_panel),
             ("Appearance", self._appearance_tab),
             ("Ribbon", self._ribbon_tab),
             ("Box", self._box_tab),
@@ -901,6 +1085,7 @@ class SettingsPanel(_Playback, QWidget):
         try:
             for key, (_widget, setter) in self._bound.items():
                 setter(c.values[key])
+            self.selection_panel.sync()
             self._update_enabled()
             s = c.session
             fast = c.fast_active()

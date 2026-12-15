@@ -188,9 +188,11 @@ def test_export_guard(env, monkeypatch):
     monkeypatch.setattr(c, "_error", errors.append)
     assert c.export_blocked() is False  # not in the Fast style
     state["style"] = ctl.STYLE_NAME
-    c.scene = object()
+    c.scene = SimpleNamespace(has_impostor_atoms=False)
     c.drawn_representation = "ribbon"
     assert c.export_blocked() is False  # ribbons are real meshes
+    c.scene.has_impostor_atoms = True
+    assert c.export_blocked() is True  # a named atom group still needs a mesh
     c.drawn_representation = "ball_and_stick"
     assert c.export_blocked() is True and errors
 
