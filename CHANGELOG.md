@@ -15,6 +15,9 @@ version are worth checking.
   Selections tab. Each group can be shown or hidden and given its own
   representation, opacity and colour; the groups are saved with the project.
   Thanks to @13ray0914 (#13).
+  In Ribbon mode a new group without protein atoms (water, ligands, ions)
+  starts in the ligand style instead of following the ribbon, which would
+  leave it invisible.
 - New Surface representation: a sampled van der Waals envelope, recomputed for
   each frame, for the whole system or for a selection (#13).
 - View > Along Axis > From +X / +Y / +Z looks at the current centre from a

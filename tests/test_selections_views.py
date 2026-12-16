@@ -332,3 +332,37 @@ def test_selection_panel_shows_errors_without_adding_rows(qapp, system, request)
     assert widget.groups.topLevelItemCount() == 0
     assert widget.command.text() == "water"
     assert not widget.display.isEnabled()
+
+
+def test_ribbon_mode_draws_new_non_protein_groups_as_atoms(monkeypatch):
+    from large_system_viewer import controller, formats
+    from large_system_viewer.session import MODE_VIEW_ONLY, Session
+
+    protein = System(
+        numbers=np.array([7, 6, 6, 8, 6, 8, 1, 1], dtype=np.uint8),
+        bonds=np.array([[0, 1], [1, 2], [2, 3], [5, 6], [5, 7]], dtype=np.int32),
+        names=["N", "CA", "C", "O", "C1", "OW", "HW1", "HW2"],
+        resnames=["ALA", "ALA", "ALA", "ALA", "LIG", "SOL", "SOL", "SOL"],
+        resids=np.array([1, 1, 1, 1, 2, 3, 3, 3]),
+        chains=["A"] * 5 + ["W"] * 3,
+        hetatm=np.array([False] * 4 + [True] * 4),
+    )
+    current = controller.Controller(
+        SimpleNamespace(get_main_window=lambda: None),
+        values=dict(
+            settings.DEFAULTS, representation="ribbon", ligand_style="licorice"
+        ),
+    )
+    frames = formats.ArrayFrames(np.zeros((1, protein.n_atoms, 3), dtype=np.float32))
+    current.session = Session(protein, frames, MODE_VIEW_ONLY, path="sample.pdb")
+    monkeypatch.setattr(current, "fast_active", lambda: True)
+    monkeypatch.setattr(current, "_refresh_selections", lambda: None)
+
+    assert current.select("water").representation == "licorice"
+    assert current.select("resname LIG").representation == "licorice"
+    # Anything with ribbon atoms keeps following the system representation.
+    assert current.select("chain A").representation == "default"
+    assert current.select("all").representation == "default"
+
+    current.values["representation"] = "spacefill"
+    assert current.select("resname ALA").representation == "spacefill"

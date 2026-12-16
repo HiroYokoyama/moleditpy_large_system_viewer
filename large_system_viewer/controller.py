@@ -191,9 +191,21 @@ class Controller:
         style = self.values["representation"]
         if style not in settings.RIBBON_REPRESENTATIONS:
             selection.representation = style
+        elif not self._ribbon_draws_any(selection.mask):
+            # Water, ligands and ions are not part of a ribbon: following the
+            # system representation would leave a new group invisible.
+            selection.representation = self.values["ligand_style"]
         self.named_selections[selection.label] = selection
         self._refresh_selections()
         return selection
+
+    def _ribbon_draws_any(self, mask):
+        system = self.session.system
+        if not system.is_protein_capable():
+            return False
+        if system.hetatm is None:
+            return bool(mask.any())
+        return bool((mask & ~system.hetatm).any())
 
     def set_selection_display(
         self, label, representation, visible, opacity=100, color=None

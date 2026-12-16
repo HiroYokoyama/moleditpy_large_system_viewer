@@ -95,7 +95,10 @@ The optional `as` text names the row in the selection list. Click a row to edit 
 example, set the solvent to **Surface**, choose a color, and set **Opacity** to 40%.
 **Reset** next to **Color** restores the representation's default coloring.
 Choose an explicit representation to customize a group while the system uses
-**Ribbon** or **Ribbon + Ligands**.
+**Ribbon** or **Ribbon + Ligands**. A group made then that has no protein atoms
+(water, ligands, ions) starts in the **Ligands (Ribbon + Ligands)** style of the
+Appearance tab, so it is visible straight away; groups with protein atoms follow
+the ribbon.
 
 Uncheck a row to hide its atoms and check it again to restore its style.
 When groups overlap, visible groups retain their atoms and the latest customized
