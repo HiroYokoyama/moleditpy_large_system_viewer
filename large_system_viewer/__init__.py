@@ -16,7 +16,8 @@ PLUGIN_DESCRIPTION = (
     "Fast display of large systems: proteins (ribbons), solvated MD boxes and "
     "multi-frame PDB/GRO/XYZ/SDF trajectories with playback, periodic boxes and a "
     "Large System (Fast) 3D style. Other plugins can add trajectory readers and "
-    "follow the open files through the moleditpy_trajectory API."
+    "follow the open files through the moleditpy_trajectory API. "
+    "Co-authored with 13ray0914."
 )
 PLUGIN_CATEGORY = "Visualization"
 PLUGIN_TAGS = ["Visualization", "File", "MD"]
