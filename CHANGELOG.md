@@ -8,6 +8,26 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.1.0 — 2026-12-16
+
+- Named selections: type an expression such as `resname POPC`, `water`,
+  `chain A and resid 12-20` or `element N` (optionally `... as Name`) on the new
+  Selections tab. Each group can be shown or hidden and given its own
+  representation, opacity and colour; the groups are saved with the project.
+  Thanks to @13ray0914 (#13).
+  In Ribbon mode a new group without protein atoms (water, ligands, ions)
+  starts in the ligand style instead of following the ribbon, which would
+  leave it invisible.
+- New Surface representation: a sampled van der Waals envelope, recomputed for
+  each frame, for the whole system or for a selection (#13).
+- View > Along Axis > From +X / +Y / +Z looks at the current centre from a
+  positive axis, keeping the zoom (#13).
+- View > Toggle Orthographic Projection switches MoleditPy's own Projection
+  Mode setting (Settings > 3D), so it survives redraws and is saved (#13).
+- Reloading the plugin keeps the open structure or trajectory and its
+  selections.
+- Rei Hamaguchi (@13ray0914) is now listed as co-author in CITATION.cff.
+
 ## 1.0.7 — 2026-12-14
 
 - Metadata release: version bump to refresh the Zenodo record so it picks up

@@ -12,10 +12,20 @@ REPRESENTATIONS = (
     ("ball_and_stick", "Ball and Stick"),
     ("spacefill", "Spacefill"),
     ("licorice", "Licorice"),
+    ("surface", "Surface"),
     ("ribbon", "Ribbon"),
     ("ribbon_ligands", "Ribbon + Ligands"),
 )
 RIBBON_REPRESENTATIONS = ("ribbon", "ribbon_ligands")
+SURFACE_COLOR = "#A6C9DB"
+SELECTION_REPRESENTATIONS = (
+    ("default", "System representation"),
+    *(
+        (key, label)
+        for key, label in REPRESENTATIONS
+        if key not in RIBBON_REPRESENTATIONS
+    ),
+)
 
 RIBBON_COLOR_MODES = (
     ("secondary", "Secondary structure"),

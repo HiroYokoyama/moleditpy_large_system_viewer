@@ -91,6 +91,50 @@ def redraw(mw):
         v3d.draw_molecule_3d(mol)
 
 
+def view_from_axis(mw, axis):
+    """Look down from a positive Cartesian axis while keeping the current zoom."""
+    p = plotter(mw)
+    if p is None:
+        return False
+    direction, up = {
+        "x": ((1, 0, 0), (0, 0, 1)),
+        "y": ((0, 1, 0), (0, 0, 1)),
+        "z": ((0, 0, 1), (0, 1, 0)),
+    }[axis]
+    camera = p.camera
+    focus = camera.focal_point
+    distance = camera.distance or 1.0
+    position = tuple(center + direction[i] * distance for i, center in enumerate(focus))
+    p.camera_position = (position, focus, up)
+    p.render()
+    return True
+
+
+def toggle_parallel_projection(mw):
+    """Flip the host's own Projection Mode setting and apply it to the camera.
+
+    The host re-applies ``projection_mode`` on every redraw, so changing only the
+    camera would be reverted; writing the setting keeps the 3D settings tab in step
+    and is saved with the other application settings.
+    """
+    p = plotter(mw)
+    if p is None:
+        return None
+    values = settings(mw)
+    enabled = values.get("projection_mode", "Perspective") != "Orthographic"
+    values["projection_mode"] = "Orthographic" if enabled else "Perspective"
+    if _call(mw, "set_settings_dirty", True) is None:
+        init = getattr(mw, "init_manager", None)
+        if init is not None:
+            init.settings_dirty = True
+    if enabled:
+        p.enable_parallel_projection()
+    else:
+        p.disable_parallel_projection()
+    p.render()
+    return enabled
+
+
 # ---------------------------------------------------------------- molecule hook
 
 

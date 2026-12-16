@@ -75,10 +75,48 @@ Repo: [https://github.com/HiroYokoyama/moleditpy_large_system_viewer](https://gi
 
 ![NMR models played as frames](https://raw.githubusercontent.com/HiroYokoyama/moleditpy_large_system_viewer/main/docs/images/nmr_models.png)
 
+### Named selections and camera views
+
+In **Settings > Large System Viewer Settings... > Selections**, enter a selection
+expression and press Enter or click **Select**. For example:
+
+```text
+resname POPC POPE as Membrane
+resname DA DT DG DC as DNA
+chain A and resid 10-25 as Region A
+water as Solvent
+```
+
+Use the residue and atom names from the loaded topology. Values after one selector are
+alternatives separated by spaces or commas. `and` combines conditions. The available
+selectors are `resname`, `resid`, `name`, `chain`, `element`, `water`, and `all`.
+The optional `as` text names the row in the selection list. Click a row to edit its
+**Representation**, **Opacity**, and **Color** under **Selection display**. For
+example, set the solvent to **Surface**, choose a color, and set **Opacity** to 40%.
+**Reset** next to **Color** restores the representation's default coloring.
+Choose an explicit representation to customize a group while the system uses
+**Ribbon** or **Ribbon + Ligands**. A group made then that has no protein atoms
+(water, ligands, ions) starts in the **Ligands (Ribbon + Ligands)** style of the
+Appearance tab, so it is visible straight away; groups with protein atoms follow
+the ribbon.
+
+Uncheck a row to hide its atoms and check it again to restore its style.
+When groups overlap, visible groups retain their atoms and the latest customized
+style takes precedence. Reusing a name for a different expression adds a numbered
+row. File-backed projects remember the groups and their display settings.
+
+**Surface** is a sampled van der Waals envelope. It is recomputed for each frame and
+uses a coarser grid for large boxes. Displays with large surfaces may play more slowly.
+
+Use **View > Along Axis > From +X**, **From +Y**, or **From +Z** to look toward the
+current center from the positive axis. **View > Toggle Orthographic Projection** switches
+MoleditPy's own Projection Mode setting (Settings > 3D) between Orthographic and
+Perspective, so the choice is kept after redraws and saved with your settings.
+
 ### Settings
 
 The settings are on tabs, in a separate window or (a setting) the right-hand panel, and
-are saved in `settings.json` beside the plugin. Each tab has its own Reset button. A field
+are saved in `settings.json` beside the plugin. The settings tabs have Reset controls. A field
 reacts to the mouse wheel only after you click it, so scrolling never changes a value.
 
 ![The settings window, Ribbon tab](https://raw.githubusercontent.com/HiroYokoyama/moleditpy_large_system_viewer/main/docs/images/settings_panel.png)
@@ -86,6 +124,7 @@ reacts to the mouse wheel only after you click it, so scrolling never changes a 
 | Tab | Settings |
 |---|---|
 | Structure | representation, frames per second, step, loop, play back and forth |
+| Selections | named groups, visibility, representation, opacity, and color |
 | Appearance | use MoleditPy appearance settings, ball atom scale, ball bond radius, spacefill scale, licorice radius, colour bonds by atom, bond colour, specular, specular power, show hydrogens, show water, atom opacity, ligand style for Ribbon + Ligands |
 | Ribbon | colour by (secondary structure / rainbow / chain / single colour), helix, sheet, coil and single colours, helix/sheet width, coil width, smoothness, opacity |
 | Box | show box, colour, line width, keep molecules whole across the box |

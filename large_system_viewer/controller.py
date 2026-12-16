@@ -9,7 +9,7 @@ try:
 except ImportError:  # pragma: no cover - numpy is a host dependency
     np = None
 
-from . import api, formats, host, settings
+from . import api, formats, host, selections, settings
 from .session import MODE_CONFORMERS, MODE_HYBRID, MODE_VIEW_ONLY, Session
 
 logger = logging.getLogger(__name__)
@@ -150,6 +150,94 @@ class Controller:
     def reset_settings(self):
         self.reset_keys(tuple(settings.DEFAULTS))
 
+    # ---------------------------------------------------------- selections and view
+
+    @property
+    def named_selections(self):
+        return self.session.selections if self.session is not None else {}
+
+    def take_over_session(self, previous):
+        """Keep the open frame source and selection membership during a plugin reload."""
+        session = previous.session
+        # Rebuild with this load's Selection class; sessions from before named
+        # selections existed have no attribute at all.
+        groups = {
+            name: selections.Selection(mask=old.mask, **old.saved())
+            for name, old in getattr(session, "selections", {}).items()
+        }
+        previous.pause()
+        session.selections = groups
+        previous.session = None  # shutdown must not close the transferred frame source
+        self.session = session
+        self._previous_style = previous._previous_style
+        self._auto_switched = previous._auto_switched
+        self._declined = previous._declined
+
+    def select(self, command):
+        if not self.fast_active() or self.session is None:
+            raise ValueError("Open a structure in the Large System (Fast) style first.")
+        selection = selections.command(self.session.system, command)
+        name = selection.label
+        suffix = 2
+        while selection.label in self.named_selections:
+            existing = self.named_selections[selection.label]
+            if existing.expression == selection.expression:
+                if not existing.visible:
+                    existing.visible = True
+                    self._refresh_selections()
+                return existing
+            selection.label = f"{name} ({suffix})"
+            suffix += 1
+        style = self.values["representation"]
+        if style not in settings.RIBBON_REPRESENTATIONS:
+            selection.representation = style
+        elif not self._ribbon_draws_any(selection.mask):
+            # Water, ligands and ions are not part of a ribbon: following the
+            # system representation would leave a new group invisible.
+            selection.representation = self.values["ligand_style"]
+        self.named_selections[selection.label] = selection
+        self._refresh_selections()
+        return selection
+
+    def _ribbon_draws_any(self, mask):
+        system = self.session.system
+        if not system.is_protein_capable():
+            return False
+        if system.hetatm is None:
+            return bool(mask.any())
+        return bool((mask & ~system.hetatm).any())
+
+    def set_selection_display(
+        self, label, representation, visible, opacity=100, color=None
+    ):
+        selection = self.named_selections[label]
+        if representation not in dict(settings.SELECTION_REPRESENTATIONS):
+            raise ValueError(f"Unknown representation '{representation}'.")
+        selection.representation = representation
+        selection.visible = visible
+        selection.opacity = max(1, min(100, int(opacity)))
+        selection.color = selections.normalized_color(color)
+        self._refresh_selections()
+
+    def _refresh_selections(self):
+        if self.playing:
+            self.pause()
+        self.refresh()
+        self._sync_panel()
+
+    def view_from_axis(self, axis):
+        if not host.view_from_axis(self.mw, axis):
+            self.status("The 3D view is not available.")
+
+    def toggle_orthographic(self):
+        enabled = host.toggle_parallel_projection(self.mw)
+        if enabled is None:
+            self.status("The 3D view is not available.")
+        else:
+            self.status(
+                "Orthographic projection" if enabled else "Perspective projection"
+            )
+
     def _options(self, representation):
         mw = self.mw
         if self._vdw is None:
@@ -166,7 +254,10 @@ class Controller:
             if representation in settings.RIBBON_REPRESENTATIONS
             else representation
         )
-        opts["look"] = settings.appearance(self.values, host.settings(mw), look_style)
+        opts["host_settings"] = host.settings(mw)
+        opts["look"] = settings.appearance(
+            self.values, opts["host_settings"], look_style
+        )
         opts["vdw"] = self._vdw
         opts["colors"] = color_table(host.cpk_colors(mw))
         return opts
@@ -252,6 +343,7 @@ class Controller:
                 box,
                 self._options(self.values["representation"]),
                 origin,
+                selections=tuple(self.named_selections.values()),
             )
             self.fallback_reason = self.scene.fallback_reason
         except Exception:
@@ -536,14 +628,24 @@ class Controller:
         if (
             not self.fast_active()
             or self.scene is None
-            or self.drawn_representation == "ribbon"
+            or (
+                self.drawn_representation == "ribbon"
+                and not self.scene.has_impostor_atoms
+            )
         ):
             return False
+        if self.drawn_representation == "ribbon":
+            # Already a ribbon: only named selections drawn as atoms are in the way.
+            alone = (
+                "or hide the named selections drawn as atoms (Surface selections "
+                "can stay) to export the ribbon alone."
+            )
+        else:
+            alone = "or use the Ribbon representation to export the ribbon alone."
         self._error(
             "STL/OBJ export needs real meshes, which the Large System (Fast) style does "
             "not create for atoms and bonds. Switch to a standard 3D style to export, "
-            "or use the Ribbon representation to export the ribbon alone. "
-            "3D image export (PNG) works in the Fast style."
+            f"{alone} 3D image export (PNG) works in the Fast style."
         )
         return True
 
@@ -889,6 +991,10 @@ class Controller:
         trajectory = getattr(s, "trajectory_path", None)
         if trajectory:
             state["trajectory"] = trajectory
+        if getattr(s, "selections", None):
+            state["selections"] = [
+                selection.saved() for selection in s.selections.values()
+            ]
         return state
 
     def restore(self, data):
@@ -923,6 +1029,14 @@ class Controller:
         project = self._project_path()
         if not self._open_session(path, True, declined=False, trajectory=trajectory):
             return False
+        representation = data.get("representation")
+        changed = isinstance(representation, str) and representation in dict(
+            settings.REPRESENTATIONS
+        )
+        if changed:
+            self.values["representation"] = representation
+        if self._restore_selections(data) or changed:
+            self.refresh()
         frame = data.get("frame", 0)
         if isinstance(frame, int) and 0 < frame < self.session.n_frames:
             self.show_frame(frame, commit=True)
@@ -1014,8 +1128,9 @@ class Controller:
             self.session.index = frame
             self.session.committed_index = frame
         rep = data.get("representation")
-        if rep in dict(settings.REPRESENTATIONS):
+        if isinstance(rep, str) and rep in dict(settings.REPRESENTATIONS):
             self.values["representation"] = rep
+        self._restore_selections(data)
         if not self.session.host_matches_commit(mol) and not (
             # A project saved with whole_molecules off holds the split frame.
             self.session.set_whole(False) and self.session.host_matches_commit(mol)
@@ -1027,6 +1142,39 @@ class Controller:
         self._later(self._sync_panel)
         self._later(self._publish)
         return True
+
+    def _restore_selections(self, data):
+        records = data.get("selections")
+        if not isinstance(records, list):
+            return False
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            label = record.get("label")
+            expression = record.get("expression")
+            if not isinstance(label, str) or not isinstance(expression, str):
+                continue
+            try:
+                selection = selections.compile_selection(
+                    self.session.system, expression, label
+                )
+            except ValueError as exc:
+                logger.warning(
+                    "Large System Viewer: skipped saved selection %r: %s", label, exc
+                )
+                continue
+            representation = record.get("representation")
+            if isinstance(representation, str) and representation in dict(
+                settings.SELECTION_REPRESENTATIONS
+            ):
+                selection.representation = representation
+            selection.visible = record.get("visible") is not False
+            opacity = record.get("opacity", 100)
+            if type(opacity) is int:
+                selection.opacity = max(1, min(100, opacity))
+            selection.color = selections.normalized_color(record.get("color"))
+            self.named_selections[label] = selection
+        return bool(self.named_selections)
 
     def _restore_beside_project(self, data, mol):
         """Second try of a restore, with the files in the loaded project's folder."""
