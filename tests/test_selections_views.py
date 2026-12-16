@@ -137,7 +137,8 @@ def test_session_saves_named_selection_choices(system, monkeypatch):
     assert restored.mask.sum() == 3
 
 
-def test_selection_rows_keep_independent_controls(qapp, system, monkeypatch):
+def test_selection_rows_keep_independent_controls(qapp, system, monkeypatch, request):
+    import shiboken6
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor
     from PySide6.QtWidgets import QColorDialog
@@ -151,6 +152,8 @@ def test_selection_rows_keep_independent_controls(qapp, system, monkeypatch):
     ctl.session = SimpleNamespace(system=system, selections={})
     monkeypatch.setattr(ctl, "fast_active", lambda: True)
     widget = SelectionPanel(ctl)
+    # A parentless widget left for interpreter shutdown can crash Qt teardown.
+    request.addfinalizer(lambda: shiboken6.delete(widget))
     monkeypatch.setattr(ctl, "_refresh_selections", widget.sync)
     for command in ("water as Solvent", "resname DA as DNA"):
         widget.command.setText(command)
