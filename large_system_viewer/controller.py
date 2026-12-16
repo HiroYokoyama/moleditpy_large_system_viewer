@@ -622,11 +622,18 @@ class Controller:
             )
         ):
             return False
+        if self.drawn_representation == "ribbon":
+            # Already a ribbon: only named selections drawn as atoms are in the way.
+            alone = (
+                "or hide the named selections drawn as atoms (Surface selections "
+                "can stay) to export the ribbon alone."
+            )
+        else:
+            alone = "or use the Ribbon representation to export the ribbon alone."
         self._error(
             "STL/OBJ export needs real meshes, which the Large System (Fast) style does "
             "not create for atoms and bonds. Switch to a standard 3D style to export, "
-            "or use the Ribbon representation to export the ribbon alone. "
-            "3D image export (PNG) works in the Fast style."
+            f"{alone} 3D image export (PNG) works in the Fast style."
         )
         return True
 

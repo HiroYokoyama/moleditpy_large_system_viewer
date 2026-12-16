@@ -193,8 +193,9 @@ def test_export_guard(env, monkeypatch):
     assert c.export_blocked() is False  # ribbons are real meshes
     c.scene.has_impostor_atoms = True
     assert c.export_blocked() is True  # a named atom group still needs a mesh
+    assert "hide the named selections" in errors[-1]
     c.drawn_representation = "ball_and_stick"
-    assert c.export_blocked() is True and errors
+    assert c.export_blocked() is True and "use the Ribbon representation" in errors[-1]
 
 
 def test_set_value_coerces_and_saves(env, monkeypatch):
