@@ -106,8 +106,9 @@ row. File-backed projects remember the groups and their display settings.
 uses a coarser grid for large boxes. Displays with large surfaces may play more slowly.
 
 Use **View > Along Axis > From +X**, **From +Y**, or **From +Z** to look toward the
-current center from the positive axis. **View > Orthoscopic View** switches between
-parallel and perspective projection.
+current center from the positive axis. **View > Toggle Orthographic Projection** switches
+MoleditPy's own Projection Mode setting (Settings > 3D) between Orthographic and
+Perspective, so the choice is kept after redraws and saved with your settings.
 
 ### Settings
 

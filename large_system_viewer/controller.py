@@ -223,12 +223,14 @@ class Controller:
         if not host.view_from_axis(self.mw, axis):
             self.status("The 3D view is not available.")
 
-    def toggle_orthoscopic(self):
+    def toggle_orthographic(self):
         enabled = host.toggle_parallel_projection(self.mw)
         if enabled is None:
             self.status("The 3D view is not available.")
         else:
-            self.status("Orthoscopic view" if enabled else "Perspective view")
+            self.status(
+                "Orthographic projection" if enabled else "Perspective projection"
+            )
 
     def _options(self, representation):
         mw = self.mw

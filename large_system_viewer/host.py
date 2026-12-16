@@ -111,15 +111,28 @@ def view_from_axis(mw, axis):
 
 
 def toggle_parallel_projection(mw):
+    """Flip the host's own Projection Mode setting and apply it to the camera.
+
+    The host re-applies ``projection_mode`` on every redraw, so changing only the
+    camera would be reverted; writing the setting keeps the 3D settings tab in step
+    and is saved with the other application settings.
+    """
     p = plotter(mw)
     if p is None:
         return None
-    if p.camera.parallel_projection:
-        p.disable_parallel_projection()
-    else:
+    values = settings(mw)
+    enabled = values.get("projection_mode", "Perspective") != "Orthographic"
+    values["projection_mode"] = "Orthographic" if enabled else "Perspective"
+    if _call(mw, "set_settings_dirty", True) is None:
+        init = getattr(mw, "init_manager", None)
+        if init is not None:
+            init.settings_dirty = True
+    if enabled:
         p.enable_parallel_projection()
+    else:
+        p.disable_parallel_projection()
     p.render()
-    return bool(p.camera.parallel_projection)
+    return enabled
 
 
 # ---------------------------------------------------------------- molecule hook

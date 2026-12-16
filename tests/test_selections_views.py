@@ -201,8 +201,16 @@ def test_axis_and_projection_keep_the_same_focal_point(axis, position, up):
         ),
         render=lambda: None,
     )
-    mw = SimpleNamespace(view_3d_manager=SimpleNamespace(plotter=plotter))
+    init = SimpleNamespace(settings={}, settings_dirty=False)
+    mw = SimpleNamespace(
+        view_3d_manager=SimpleNamespace(plotter=plotter), init_manager=init
+    )
     assert host.toggle_parallel_projection(mw) is True
+    # The host's own setting changes, so its redraw keeps the projection.
+    assert init.settings["projection_mode"] == "Orthographic"
+    assert init.settings_dirty and camera.parallel_projection
     assert host.view_from_axis(mw, axis)
     assert plotter.camera_position == (position, (1, 2, 3), up)
     assert host.toggle_parallel_projection(mw) is False
+    assert init.settings["projection_mode"] == "Perspective"
+    assert not camera.parallel_projection

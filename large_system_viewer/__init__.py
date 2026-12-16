@@ -76,7 +76,9 @@ def initialize(context):
             f"View/Along Axis/From +{axis.upper()}",
             lambda *_args, axis=axis: controller.view_from_axis(axis),
         )
-    context.add_menu_action("View/Orthoscopic View", controller.toggle_orthoscopic)
+    context.add_menu_action(
+        "View/Toggle Orthographic Projection", controller.toggle_orthographic
+    )
     context.register_save_handler(controller.state)
     context.register_load_handler(controller.restore)
     context.register_document_reset_handler(controller.document_reset)
