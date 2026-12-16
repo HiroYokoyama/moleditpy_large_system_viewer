@@ -159,18 +159,12 @@ class Controller:
     def take_over_session(self, previous):
         """Keep the open frame source and selection membership during a plugin reload."""
         session = previous.session
-        groups = {}
-        for name, old in getattr(session, "selections", {}).items():
-            style = old.representation
-            groups[name] = selections.Selection(
-                name,
-                old.expression,
-                old.mask,
-                "default" if style == "hidden" else style,
-                style != "hidden" and getattr(old, "visible", True),
-                getattr(old, "opacity", 100),
-                selections.normalized_color(getattr(old, "color", None)),
-            )
+        # Rebuild with this load's Selection class; sessions from before named
+        # selections existed have no attribute at all.
+        groups = {
+            name: selections.Selection(mask=old.mask, **old.saved())
+            for name, old in getattr(session, "selections", {}).items()
+        }
         previous.pause()
         session.selections = groups
         previous.session = None  # shutdown must not close the transferred frame source
@@ -1155,9 +1149,7 @@ class Controller:
                 settings.SELECTION_REPRESENTATIONS
             ):
                 selection.representation = representation
-            selection.visible = (
-                representation != "hidden" and record.get("visible") is not False
-            )
+            selection.visible = record.get("visible") is not False
             opacity = record.get("opacity", 100)
             if type(opacity) is int:
                 selection.opacity = max(1, min(100, opacity))

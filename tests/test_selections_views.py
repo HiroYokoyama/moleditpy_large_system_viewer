@@ -214,3 +214,121 @@ def test_axis_and_projection_keep_the_same_focal_point(axis, position, up):
     assert host.toggle_parallel_projection(mw) is False
     assert init.settings["projection_mode"] == "Perspective"
     assert not camera.parallel_projection
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("", "Enter a selection"),
+        ("resname POPC as", "name after 'as'"),
+        ("resname POPC and", "each side of 'and'"),
+        ("segment A", "Unknown selector"),
+        ("resname", "Enter a value"),
+        ("resname POPC,", "Enter a value"),
+        ("element Xx", "element symbols"),
+        ("resid twelve", "residue numbers"),
+    ],
+)
+def test_select_reports_bad_expressions(system, text, message):
+    with pytest.raises(ValueError, match=message):
+        selections.command(system, text)
+
+
+def test_select_all_and_element_and_atom_names(system):
+    assert selections.command(system, "all").mask.all()
+    assert selections.command(system, "element h").mask.tolist() == [
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    ]
+    assert selections.command(system, "name ow hw1").mask.sum() == 2
+    assert selections.normalized_color("#4682b4") == "#4682B4"
+    assert selections.normalized_color("steelblue") is None
+
+
+def test_restore_skips_unusable_saved_selections(system):
+    from large_system_viewer import controller, formats
+    from large_system_viewer.session import MODE_VIEW_ONLY, Session
+
+    current = controller.Controller(
+        SimpleNamespace(get_main_window=lambda: None), values=dict(settings.DEFAULTS)
+    )
+    frames = formats.ArrayFrames(np.zeros((1, system.n_atoms, 3), dtype=np.float32))
+    current.session = Session(system, frames, MODE_VIEW_ONLY, path="sample.gro")
+    assert current._restore_selections({}) is False
+    assert current._restore_selections({"selections": "water"}) is False
+    data = {
+        "selections": [
+            "not a record",
+            {"label": 3, "expression": "water"},
+            {"label": "Gone", "expression": "resname DNA"},
+            {
+                "label": "Water",
+                "expression": "water",
+                "representation": "cartoon",
+                "opacity": "50",
+                "color": "blue",
+            },
+        ]
+    }
+    assert current._restore_selections(data) is True
+    assert list(current.named_selections) == ["Water"]
+    water = current.named_selections["Water"]
+    assert water.representation == "default"
+    assert water.opacity == 100 and water.color is None and water.visible
+
+
+def test_plugin_reload_keeps_the_session_and_its_selections(system, monkeypatch):
+    from large_system_viewer import controller, formats
+    from large_system_viewer.session import MODE_VIEW_ONLY, Session
+
+    def make():
+        return controller.Controller(
+            SimpleNamespace(get_main_window=lambda: None),
+            values=dict(settings.DEFAULTS),
+        )
+
+    old = make()
+    frames = formats.ArrayFrames(np.zeros((1, system.n_atoms, 3), dtype=np.float32))
+    session = Session(system, frames, MODE_VIEW_ONLY, path="sample.gro")
+    old.session = session
+    water = selections.command(system, "water as Solvent")
+    water.representation, water.visible, water.opacity = "surface", False, 30
+    water.color = "#4682B4"
+    session.selections["Solvent"] = water
+    old._previous_style = "ball_and_stick"
+    closed = []
+    monkeypatch.setattr(old, "_close_session", lambda: closed.append(old.session))
+
+    new = make()
+    new.take_over_session(old)
+    old.shutdown()
+
+    assert new.session is session and old.session is None
+    assert closed == [None]  # the earlier load did not close the shared frames
+    assert new._previous_style == "ball_and_stick"
+    moved = new.named_selections["Solvent"]
+    assert moved is not water and moved.saved() == water.saved()
+    assert moved.mask.tolist() == water.mask.tolist()
+
+
+def test_selection_panel_shows_errors_without_adding_rows(qapp, system, request):
+    import shiboken6
+
+    from large_system_viewer.controller import Controller
+    from large_system_viewer.panel import SelectionPanel
+
+    ctl = Controller(
+        SimpleNamespace(get_main_window=lambda: None), values=dict(settings.DEFAULTS)
+    )
+    widget = SelectionPanel(ctl)
+    request.addfinalizer(lambda: shiboken6.delete(widget))
+    widget.command.setText("water")
+    widget.command.returnPressed.emit()  # no structure in the Fast style yet
+    assert "Large System (Fast)" in widget.message.text()
+    assert widget.groups.topLevelItemCount() == 0
+    assert widget.command.text() == "water"
+    assert not widget.display.isEnabled()
