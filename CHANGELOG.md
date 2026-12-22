@@ -8,6 +8,16 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.2.0 — 2026-12-22
+
+- Dynamic bonds (Structure tab, off by default): the bonds are found again in
+  every frame of a multi-frame file, so a reaction shows bonds forming and
+  breaking during playback and in exported GIFs. Turning it off brings the
+  bonds of the file back (#15).
+  It works in the Large System (Fast) style; the molecule in MoleditPy keeps
+  the bonds of the file. Files above 30,000 atoms (adjustable) keep the bonds
+  of the file, because the search slows playback down.
+
 ## 1.1.0 — 2026-12-16
 
 - Named selections: type an expression such as `resname POPC`, `water`,

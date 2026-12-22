@@ -247,13 +247,65 @@ def cell_corners(box, origin=None):
     return np.array(corners)
 
 
+class _Atoms:
+    """The VTK molecule of one group of atoms, whose bonds can be replaced."""
+
+    def __init__(self, vtk, mapper, index, n_atoms, numbers, radii, draw_bonds):
+        self.mapper = mapper
+        self.index = index
+        self.draw_bonds = draw_bonds
+        self.molecule = None
+        self._full_to_sub = np.full(n_atoms, -1, dtype=np.int64)
+        self._full_to_sub[index] = np.arange(len(index))
+        self._numbers = vtk["numpy_to_vtk"](numbers.astype(np.uint16), deep=True)
+        self._numbers.SetName("Atomic Numbers")
+        self._radii = vtk["numpy_to_vtk"](radii, deep=True)
+        self._radii.SetName("radii")
+        self._bonds = None
+
+    def set_bonds(self, vtk, positions, bonds, orders):
+        """Give the mapper a molecule with these bonds, unless it has them already."""
+        rows = np.empty((0, 3), dtype=np.int64)
+        if self.draw_bonds and len(bonds):
+            sub = self._full_to_sub[bonds]
+            keep = (sub >= 0).all(axis=1)
+            sub = sub[keep]
+            kinds = np.ones(len(sub), np.int64) if orders is None else orders[keep]
+            rows = np.column_stack([sub, kinds]).astype(np.int64)
+        if self._bonds is not None and np.array_equal(rows, self._bonds):
+            return
+        self._bonds = rows
+        pts = vtk["vtkPoints"]()
+        pts.SetData(
+            vtk["numpy_to_vtk"](
+                np.ascontiguousarray(positions[self.index], dtype=np.float32), deep=True
+            )
+        )
+        data = vtk["vtkDataSetAttributes"]()
+        data.AddArray(self._numbers)
+        mol = vtk["vtkMolecule"]()
+        mol.Initialize(pts, data)
+        mol.GetVertexData().AddArray(self._radii)
+        for a, b, order in rows.tolist():
+            mol.AppendBond(a, b, order)
+        self.molecule = mol
+        self.mapper.SetInputData(mol)
+
+    def move(self, vtk, positions):
+        array = self.molecule.GetAtomicPositionArray()
+        vtk["vtk_to_numpy"](array.GetData())[:] = positions[self.index]
+        array.Modified()
+        self.molecule.Modified()
+
+
 class FastScene:
     """Actors of one system in the host plotter, updatable frame by frame."""
 
     def __init__(self, plotter):
         self.plotter = plotter
         self.actors = {}
-        self._molecules = []  # (VTK molecule, atom indices)
+        self._molecules = []  # _Atoms
+        self._topology = None  # (bonds, orders) given to build()
         self._surfaces = []
         self._ribbons = []  # (points polydata, atom index, filter, chain number)
         self._ribbon_guides = {}  # chain number -> CA rows in its polydata
@@ -266,10 +318,23 @@ class FastScene:
 
     # ------------------------------------------------------------------ build
 
-    def build(self, system, positions, box, options, origin=None, selections=()):
-        """(Re)create every actor. Returns the representation actually drawn."""
+    def build(
+        self,
+        system,
+        positions,
+        box,
+        options,
+        origin=None,
+        selections=(),
+        topology=None,
+    ):
+        """(Re)create every actor. Returns the representation actually drawn.
+
+        topology is the (bonds, orders) to draw instead of the system's own.
+        """
         vtk = _vtk()
         self.remove()
+        self._topology = topology or (system.bonds, system.bond_orders)
         rep = options["representation"]
         self.fallback_reason = ""
         if rep in RIBBON_REPRESENTATIONS and not system.is_protein_capable():
@@ -379,40 +444,7 @@ class FastScene:
             self._add(name, actor)
 
     def _build_atoms(self, vtk, system, positions, index, options, look, color=None):
-        full_to_sub = np.full(system.n_atoms, -1, dtype=np.int64)
-        full_to_sub[index] = np.arange(len(index))
-
-        pts = vtk["vtkPoints"]()
-        pts.SetData(
-            vtk["numpy_to_vtk"](
-                np.ascontiguousarray(positions[index], dtype=np.float32), deep=True
-            )
-        )
-        numbers = vtk["numpy_to_vtk"](
-            system.numbers[index].astype(np.uint16), deep=True
-        )
-        numbers.SetName("Atomic Numbers")
-        data = vtk["vtkDataSetAttributes"]()
-        data.AddArray(numbers)
-        mol = vtk["vtkMolecule"]()
-        mol.Initialize(pts, data)
-        radii = vtk["numpy_to_vtk"](
-            atom_radii(system.numbers[index], look, options["vdw"]), deep=True
-        )
-        radii.SetName("radii")
-        mol.GetVertexData().AddArray(radii)
-
-        if look.get("draw_bonds", True) and len(system.bonds):
-            sub = full_to_sub[system.bonds]
-            keep = (sub >= 0).all(axis=1)
-            orders = (
-                system.bond_orders[keep] if system.bond_orders is not None else None
-            )
-            for k, (a, b) in enumerate(sub[keep].tolist()):
-                mol.AppendBond(a, b, int(orders[k]) if orders is not None else 1)
-
         mapper = vtk["vtkMoleculeMapper"]()
-        mapper.SetInputData(mol)
         mapper.UseBallAndStickSettings()
         mapper.SetAtomicRadiusTypeToCustomArrayRadius()
         mapper.SetAtomicRadiusArrayName("radii")
@@ -444,7 +476,17 @@ class FastScene:
         prop.SetSpecular(look.get("specular", 0.2))
         prop.SetSpecularPower(look.get("specular_power", 20.0))
         prop.SetLighting(look.get("lighting", True))
-        self._molecules.append((mol, index))
+        atoms = _Atoms(
+            vtk,
+            mapper,
+            index,
+            system.n_atoms,
+            system.numbers[index],
+            atom_radii(system.numbers[index], look, options["vdw"]),
+            bool(look.get("draw_bonds", True)),
+        )
+        atoms.set_bonds(vtk, positions, *self._topology)
+        self._molecules.append(atoms)
         return actor
 
     def _build_ribbon(self, vtk, system, positions, options, mask):
@@ -608,14 +650,16 @@ class FastScene:
 
     # ----------------------------------------------------------------- update
 
-    def update(self, positions, box=None, origin=None):
-        """Move the existing actors to new coordinates without rebuilding them."""
+    def update(self, positions, box=None, origin=None, topology=None):
+        """Move the existing actors to new coordinates without rebuilding them.
+
+        topology, when given, is the (bonds, orders) of the new frame.
+        """
         vtk = _vtk()
-        for mol, index in self._molecules:
-            target = vtk["vtk_to_numpy"](mol.GetAtomicPositionArray().GetData())
-            target[:] = positions[index]
-            mol.GetAtomicPositionArray().Modified()
-            mol.Modified()
+        for atoms in self._molecules:
+            if topology is not None:
+                atoms.set_bonds(vtk, positions, *topology)
+            atoms.move(vtk, positions)
         for surface in self._surfaces:
             surface.update(positions)
         for poly, index, ribbon, number in self._ribbons:
@@ -639,6 +683,10 @@ class FastScene:
     @property
     def has_impostor_atoms(self):
         return bool(self._molecules)
+
+    @property
+    def draws_bonds(self):
+        return any(atoms.draw_bonds for atoms in self._molecules)
 
     def is_attached(self):
         """False once the plotter was cleared by someone else."""

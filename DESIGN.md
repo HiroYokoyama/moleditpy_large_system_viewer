@@ -175,9 +175,27 @@ Specified for plugin authors in [docs/TRAJECTORY_API.md](docs/TRAJECTORY_API.md)
 - Elements: PDB columns 77-78, else guessed from the atom name. GRO guesses from the atom
   name and, for ions, the residue name.
 - Bonds: distance test on the first frame (`d < r_i + r_j + 0.4 Å`, each hydrogen keeps only
-  its nearest partner) plus PDB CONECT records. Bonds are not recomputed for later frames.
+  its nearest partner) plus PDB CONECT records. Bonds are not recomputed for later frames
+  unless dynamic bonds are on.
   Periodic boundaries are ignored when finding them, so the first frame should hold whole
   molecules.
+- Dynamic bonds (`dynamic_bonds`, off by default, v1.2.0): `bonds.frame_bonds()` runs the
+  same distance test on each displayed frame of a multi-frame file, and
+  `FastScene.update()` gives a molecule mapper a new `vtkMolecule` only when its bonds
+  changed; actors are never rebuilt. With the option off no search runs.
+  - Orders: a bond that is also in the file keeps its order, a new bond is single. CONECT
+    and SDF bonds that the distance test does not find in the first structure (metals, for
+    example) cannot be judged by distance and are always drawn (`System.fixed_bonds`).
+  - Periodic boxes: the search runs after molecules are made whole and ignores periodic
+    images, so a bond that forms across a box face is not drawn. Repair keeps following
+    the bonds of the file.
+  - Selections are compiled from the file's atoms and residues and do not change.
+  - Host molecule: a commit writes coordinates only. The host keeps the bonds of the file,
+    so other 3D styles, measurement and saved projects show those. A detached (edited)
+    session and conformers of an editor molecule also keep their own bonds.
+  - GIF export draws frames through `show_frame()`, so it follows the option.
+  - Cost: about 0.25 s per frame at 30,000 atoms and 0.8 s at 100,000, mostly the search.
+    Files above `dynamic_bonds_limit` atoms keep the bonds of the file.
 - Whole molecules (`pbc.py`, v0.6.0): MD output wraps atoms into the box. For file
   sessions with `whole_molecules` on, `Session.frame()` checks whether any bond vector
   exceeds half a cell vector (fractional coordinates) and, only then, moves atoms to the
@@ -205,7 +223,8 @@ value.
 - Structure: file name, atoms, frames, mode (hybrid / view-only / conformers), whether a box
   was found, notes (ribbon fallback, detached session).
 - Representation. Styles are switched from MoleditPy's 3D Style menu.
-- Frames: first / previous / play-pause / next / last, slider, frame number, fps, step, loop.
+- Frames: first / previous / play-pause / next / last, slider, frame number, fps, step, loop,
+  dynamic bonds and their size limit.
 - Appearance: inherit-from-MoleditPy switch and the plugin's own radii, bond colour and
   specular values (disabled while inheriting), hydrogens and water on/off.
 - Ribbon colour mode, colours, widths, smoothness and opacity; periodic box on/off, colour

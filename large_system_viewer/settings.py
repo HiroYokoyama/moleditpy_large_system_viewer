@@ -97,6 +97,8 @@ DEFAULTS = {
     "stride": 1,
     "loop": True,
     "bounce": False,  # play forward, then backward
+    "dynamic_bonds": False,  # find the bonds again in every frame of a file
+    "dynamic_bonds_limit": 30000,  # atoms; larger files keep the bonds of the file
     # Windows
     "panel_mode": "window",  # settings in a separate window or the right-hand panel
     "auto_open_panel": True,  # open the settings when a large structure is opened
@@ -121,6 +123,7 @@ _LIMITS = {
     "ribbon_opacity": (0.05, 1.0),
     "fps": (1, 120),
     "stride": (1, 100000),
+    "dynamic_bonds_limit": (1, 100_000_000),
 }
 
 

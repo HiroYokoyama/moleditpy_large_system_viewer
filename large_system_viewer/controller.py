@@ -9,7 +9,7 @@ try:
 except ImportError:  # pragma: no cover - numpy is a host dependency
     np = None
 
-from . import api, formats, host, selections, settings
+from . import api, bonds, formats, host, selections, settings
 from .session import MODE_CONFORMERS, MODE_HYBRID, MODE_VIEW_ONLY, Session
 
 logger = logging.getLogger(__name__)
@@ -44,6 +44,8 @@ _DISPLAY_KEYS = frozenset(
         "show_box",
         "box_color",
         "box_line_width",
+        "dynamic_bonds",
+        "dynamic_bonds_limit",
     )
 )
 
@@ -344,6 +346,7 @@ class Controller:
                 self._options(self.values["representation"]),
                 origin,
                 selections=tuple(self.named_selections.values()),
+                topology=self._frame_topology(positions),
             )
             self.fallback_reason = self.scene.fallback_reason
         except Exception:
@@ -352,6 +355,19 @@ class Controller:
                 "Large System Viewer could not draw this structure (see the log)."
             )
         host.end_scene(mw, camera, reset_camera=reset_camera)
+
+    def _frame_topology(self, positions):
+        """(bonds, orders) found at these positions, or None for the file's bonds."""
+        s = self.session
+        if (
+            not self.values["dynamic_bonds"]
+            or not s.path
+            or s.detached
+            or s.n_frames < 2
+            or s.n_atoms > self.values["dynamic_bonds_limit"]
+        ):
+            return None
+        return bonds.frame_bonds(s.system, positions)
 
     def _apply_whole(self):
         """Re-read the shown frame after the whole-molecules setting changed."""
@@ -396,7 +412,10 @@ class Controller:
             return
         if self.fast_active():
             if self.scene is not None and self.scene.is_attached():
-                self.scene.update(positions, box, s.origin())
+                topology = None
+                if self.values["dynamic_bonds"] and self.scene.draws_bonds:
+                    topology = self._frame_topology(positions)
+                self.scene.update(positions, box, s.origin(), topology)
                 host.plotter(self.mw).render()
             elif s.mode == MODE_VIEW_ONLY:
                 self._render(positions, box, reset_camera=False, origin=s.origin())
