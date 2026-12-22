@@ -64,7 +64,15 @@ _INHERITED = (
 
 # Keys restored by each Reset button (one per tab).
 GROUP_KEYS = {
-    "structure": ("representation", "fps", "stride", "loop", "bounce"),
+    "structure": (
+        "representation",
+        "fps",
+        "stride",
+        "loop",
+        "bounce",
+        "dynamic_bonds",
+        "dynamic_bonds_limit",
+    ),
     "appearance": (
         "inherit_host_appearance",
         *_INHERITED,
@@ -852,6 +860,21 @@ class SettingsPanel(_Playback, QWidget):
         fform.addRow("Step (frames):", self._spin("stride", 1, 100000))
         fform.addRow(self._check("loop", "Loop"))
         fform.addRow(self._check("bounce", "Play back and forth"))
+        dynamic = self._check("dynamic_bonds", "Dynamic bonds")
+        dynamic.setToolTip(
+            "Find the bonds again in every frame, so bonds form and break in a "
+            "reaction. Works for multi-frame files in the Large System (Fast) style. "
+            "The molecule in MoleditPy keeps the bonds of the file."
+        )
+        fform.addRow(dynamic)
+        limit = self._spin("dynamic_bonds_limit", 1, 100_000_000)
+        limit.setSuffix(" atoms")
+        limit.setSingleStep(5000)
+        limit.setToolTip(
+            "Finding the bonds of every frame slows playback down for large files. "
+            "Files above this size keep the bonds of the file."
+        )
+        fform.addRow("Dynamic bonds up to:", limit)
         fbox.addLayout(fform)
         box.addWidget(frames)
         self._add_reset(box, "structure")

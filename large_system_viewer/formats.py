@@ -17,7 +17,7 @@ except ImportError:  # pragma: no cover - numpy is a host dependency
     np = None
 
 from . import elements
-from .bonds import merge_bonds, perceive_bonds
+from .bonds import merge_bonds, perceive_bonds, undetected_bonds
 from .system import SS_COIL, SS_HELIX, SS_SHEET, System
 
 EXTENSIONS = (".pdb", ".ent", ".gro", ".xyz", ".sdf")
@@ -555,6 +555,7 @@ def open_pdb(path):
         f.close()
     system.bonds = merge_bonds(perceive_bonds(coords, system.numbers), conect)
     system.bond_orders = _assign_orders(system.bonds, orders)
+    system.fixed_bonds = undetected_bonds(conect, coords, system.numbers)
     if len(ranges) == 1:
         return system, ArrayFrames(coords[None], default_box=default_box)
     return system, _MappedFrames(
@@ -865,6 +866,7 @@ def open_sdf(path):
         frames.append(mol.GetConformer().GetPositions().astype(np.float32))
         titles.append(_sdf_title(mol))
     system.extra["rdkit_mol"] = first
+    system.fixed_bonds = undetected_bonds(system.bonds, frames[0], system.numbers)
     return system, ArrayFrames(np.stack(frames), titles=titles)
 
 

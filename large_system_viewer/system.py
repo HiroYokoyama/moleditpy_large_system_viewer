@@ -31,6 +31,7 @@ class System:
     chains: list[str] | None = None
     hetatm: Optional["np.ndarray"] = None  # bool [N]
     ss: Optional["np.ndarray"] = None  # uint8 [N] of SS_COIL / SS_HELIX / SS_SHEET
+    fixed_bonds: Optional["np.ndarray"] = None  # file bonds no distance test finds
     extra: dict = field(default_factory=dict)
 
     @property

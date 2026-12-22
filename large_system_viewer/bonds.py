@@ -111,6 +111,41 @@ def perceive_bonds(positions, numbers, tolerance=TOLERANCE):
     return out
 
 
+def undetected_bonds(declared, positions, numbers):
+    """The declared bonds that the distance rule does not find at these positions."""
+    declared = merge_bonds(declared)
+    found = perceive_bonds(positions, numbers)
+    n = len(numbers)
+    return declared[~np.isin(_keys(declared, n), _keys(found, n))]
+
+
+def frame_bonds(system, positions):
+    """(bonds, orders) at one frame's positions.
+
+    A bond that is also in the file keeps its order; a new one is single.
+    """
+    bonds = merge_bonds(
+        perceive_bonds(positions, system.numbers), getattr(system, "fixed_bonds", None)
+    )
+    orders = np.ones(len(bonds), dtype=np.uint8)
+    if system.bond_orders is not None and len(system.bonds) and len(bonds):
+        n = system.n_atoms
+        known = _keys(np.sort(system.bonds, axis=1), n)
+        order = np.argsort(known, kind="stable")
+        known = known[order]
+        keys = _keys(bonds, n)
+        at = np.minimum(np.searchsorted(known, keys), len(known) - 1)
+        same = known[at] == keys
+        orders[same] = system.bond_orders[order[at[same]]]
+    return bonds, orders
+
+
+def _keys(bonds, n):
+    """One integer per i < j pair."""
+    bonds = np.asarray(bonds, dtype=np.int64).reshape(-1, 2)
+    return bonds[:, 0] * n + bonds[:, 1]
+
+
 def merge_bonds(*bond_sets):
     """Union of bond arrays, normalized to i < j and deduplicated."""
     arrays = [
