@@ -119,6 +119,22 @@ class Session:
         """The corner the session's cell starts from, or None for zero."""
         return self.frames.default_origin
 
+    def swap_conformers(self):
+        """Give the original first conformer the place of the frame shown now.
+
+        The shown frame goes into the first conformer, so without this it would be
+        there twice and the first one lost. The previous exchange is undone first.
+        """
+        conformers = list(self.mol.GetConformers())
+        if len(conformers) != self.n_frames:
+            return
+        for place, source in (
+            (self.committed_index, self.committed_index),
+            (self.index, 0),
+        ):
+            positions = self.positions(source).astype(np.float64)
+            conformers[place].SetPositions(positions)
+
     def remember_host(self, positions):
         """Record the coordinates just written into the host molecule."""
         self.stored = None if positions is None else np.array(positions, np.float32)

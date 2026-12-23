@@ -3,6 +3,8 @@
 Pure Python so the readers can be tested without RDKit.
 """
 
+import re
+
 SYMBOLS = [
     "X",
     "H",
@@ -346,6 +348,71 @@ def guess_pdb_element(name4, resname="", hetatm=False):
     return _first_alpha(stripped) or "X"
 
 
+# Two-letter symbols that upper-case atom names mean outside biopolymers; CA, CD, CO,
+# HG, NB and the like are left out, they are usually carbon, hydrogen or nitrogen.
+_UPPER_CASE_ELEMENTS = frozenset(
+    [
+        "LI",
+        "MG",
+        "AL",
+        "SI",
+        "TI",
+        "MN",
+        "FE",
+        "NI",
+        "CU",
+        "ZN",
+        "GA",
+        "GE",
+        "SE",
+        "ZR",
+        "MO",
+        "RU",
+        "RH",
+        "PD",
+        "AG",
+        "PT",
+        "AU",
+    ]
+)
+_NUCLEIC_RESIDUES = frozenset(
+    f"{prefix}{base}{end}"
+    for prefix in ("", "D", "R")
+    for base in "ACGTU"
+    for end in ("", "3", "5", "N")
+) | frozenset(("ADE", "CYT", "GUA", "THY", "URA"))
+
+
+def _is_biopolymer(residue):
+    """True for amino acids, their GROMACS and AMBER variants, and nucleotides."""
+    return (
+        residue in _PROTEIN_RESIDUES
+        or residue in _NUCLEIC_RESIDUES
+        or residue in ("HISD", "HISE", "HISH", "HISB", "HIS1", "HIS2", "HISP")
+        or residue in ("LYSH", "LYP", "ASPH", "GLUH", "CYSH", "CYS1", "CYS2", "CYM")
+        or (
+            len(residue) == 4
+            and residue[0] in "NC"
+            and residue[1:] in _PROTEIN_RESIDUES
+        )
+    )
+
+
+def _two_letter_element(name, residue):
+    """A two-letter symbol at the start of an atom name, or "" when it is unclear."""
+    letters = re.match(r"[A-Za-z]*", name).group()
+    head = letters[:2].upper()
+    if len(letters) < 2 or head not in ATOMIC_NUMBER:
+        return ""
+    if letters[0].isupper() and letters[1].islower():
+        clear = not letters[2:3].islower()
+    elif len(letters) == 2:
+        clear = head in _UPPER_CASE_ELEMENTS or head == residue
+    else:
+        clear = head in ("AL", "AG", "AU")  # no element is called A
+    return head[0] + head[1].lower() if clear else ""
+
+
 def guess_name_element(name, resname=""):
     """Element of an atom named without column conventions (GRO, mol2-like names)."""
     ion = _ION_RESIDUES.get(resname.strip().upper())
@@ -355,6 +422,11 @@ def guess_name_element(name, resname=""):
         resname.strip().upper(),
     ):
         return ion
+    residue = resname.strip().upper()
+    if not _is_biopolymer(residue) and residue not in WATER_RESIDUES:
+        metal = _two_letter_element(stripped, residue)
+        if metal:
+            return metal
     letters = "".join(ch for ch in stripped if ch.isalpha())
     if not letters:
         return "X"

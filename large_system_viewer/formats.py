@@ -261,6 +261,7 @@ def parse_fixed(arr, starts, width, count):
     j = np.arange(width)
 
     dots = fields == 46
+    unusual = np.zeros(m, dtype=bool)  # a blank field, or one without its point
     first = int(dots[0].argmax())
     if dots[0, first] and dots[:, first].all() and int(dots.sum()) == len(fields):
         # Every field has its decimal point in the same column: one matrix product.
@@ -272,11 +273,12 @@ def parse_fixed(arr, starts, width, count):
         dot_pos = np.where(has_dot, dots.argmax(axis=1), width)[:, None]
         exponent = np.where(j < dot_pos, dot_pos - j - 1, dot_pos - j)
         values = (_DIGIT_VALUE[fields] * np.power(10.0, exponent)).sum(axis=1)
+        unusual = (dots.sum(axis=1) != 1).reshape(m, count).any(axis=1)
     negative = (fields == 45).any(axis=1)
     values[negative] *= -1.0
     values = values.reshape(m, count)
 
-    bad_rows = np.flatnonzero(~_ALLOWED[chars].all(axis=1))
+    bad_rows = np.flatnonzero(unusual | ~_ALLOWED[chars].all(axis=1))
     for r in bad_rows.tolist():
         for k in range(count):
             raw = bytes(chars[r, k * width : (k + 1) * width])
@@ -322,8 +324,11 @@ def _valid_cell(box):
 _ATOM = np.frombuffer(b"ATOM", dtype=np.uint8) if np is not None else None
 _HETATM = np.frombuffer(b"HETATM", dtype=np.uint8) if np is not None else None
 _MODEL_RE = re.compile(rb"^MODEL", re.MULTILINE)
+_ENDMDL_RE = re.compile(rb"^ENDMDL[^\n]*\n?", re.MULTILINE)
 _END_RE = re.compile(rb"^END[ \t\r]*$", re.MULTILINE)
 _ATOMLINE_RE = re.compile(rb"^(?:ATOM  |HETATM)", re.MULTILINE)
+_ALTLOC_RE = re.compile(rb"^(?:ATOM  |HETATM).{10}[^ ]", re.MULTILINE)
+_CHARGE_RE = re.compile(r"(\d)([+-])|([+-])(\d)")
 _CONECT_RE = re.compile(rb"^CONECT.*$", re.MULTILINE)
 _SS_RE = re.compile(rb"^(?:HELIX |SHEET ).*$", re.MULTILINE)
 _CRYST1_RE = re.compile(rb"^CRYST1.*$", re.MULTILINE)
@@ -370,10 +375,26 @@ def parse_pdb_frame(block):
     return parse_pdb_coords(block), _pdb_cell(block)
 
 
+def _pdb_frame_parser(keep):
+    """Frame reader that leaves out the atoms not in `keep` (None keeps them all)."""
+    if keep is None:
+        return parse_pdb_frame
+
+    def parse(block):
+        coords, box = parse_pdb_frame(block)
+        return (coords[keep] if len(coords) == len(keep) else coords), box
+
+    return parse
+
+
 def _pdb_frame_ranges(mm):
     size = len(mm)
     models = [m.start() for m in _MODEL_RE.finditer(mm)]
-    if models:
+    model_ends = [m.end() for m in _ENDMDL_RE.finditer(mm)] if models else []
+    if len(models) > 1 and len(model_ends) >= len(models) - 1:
+        # CRYST1 and TITLE stand before the MODEL line of their own frame.
+        ranges = list(zip([0] + model_ends, model_ends + [size]))
+    elif models:
         ranges = list(zip(models, models[1:] + [size]))
     else:
         ends = [m.end() for m in _END_RE.finditer(mm)]
@@ -403,7 +424,12 @@ def peek_pdb(path):
     f, mm = _open_mmap(path)
     try:
         start, end = _pdb_first_frame_end(mm)
-        n = len(_ATOMLINE_RE.findall(mm, start, end))
+        keep = _primary_locations(mm[start:end])
+        n = (
+            len(_ATOMLINE_RE.findall(mm, start, end))
+            if keep is None
+            else int(keep.sum())
+        )
         rest = _ATOMLINE_RE.search(mm, end)
         return Peek(n, rest is not None)
     finally:
@@ -411,8 +437,84 @@ def peek_pdb(path):
         f.close()
 
 
-def _pdb_topology(block, header):
-    names, resnames, chains, resids, het, numbers, serials, icodes = (
+def _primary_locations(block):
+    """Mask of the atoms left with one alternate location per residue, or None.
+
+    A residue keeps its most occupied location (the first one when equal), and the
+    atoms that this location lacks, unless the locations are different residues.
+    """
+    if not _ALTLOC_RE.search(block):
+        return None
+    atoms = []
+    occupancy, resnames, present = {}, {}, {}
+    for line in block.split(b"\n"):
+        if line[:6] != b"HETATM" and line[:4] != b"ATOM":
+            continue
+        text = line.decode("latin-1")
+        residue = text[21:27]
+        name, alt, resname = text[12:16], text[16:17].strip(), text[17:21]
+        if alt.isdigit() and name[0] != " " and name[3].isdigit():
+            alt = ""  # the fifth character of a long atom name, not a location
+        atoms.append((residue, name, alt, resname))
+        present.setdefault((residue, name), []).append(alt)
+        if alt:
+            try:
+                value = float(text[54:60])
+            except ValueError:
+                value = 0.0
+            sums = occupancy.setdefault(residue, {})
+            total, count = sums.get(alt, (0.0, 0))
+            sums[alt] = (total + value, count + 1)
+            resnames.setdefault(residue, set()).add(resname)
+    best = {
+        residue: max(sums, key=lambda alt: round(sums[alt][0] / sums[alt][1], 3))
+        for residue, sums in occupancy.items()
+    }
+    keep = np.ones(len(atoms), dtype=bool)
+    for k, (residue, name, alt, _resname) in enumerate(atoms):
+        if not alt:
+            continue
+        found = present[residue, name]
+        chosen = next((a for a in ("", best[residue]) if a in found), found[0])
+        keep[k] = alt == chosen and (
+            alt == best[residue] or len(resnames[residue]) == 1
+        )
+    return None if keep.all() else keep
+
+
+def pdb_primary_block(path):
+    """The first model as text with one alternate location, or None when it has one."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if not data:
+        return None
+    _, end = _pdb_first_frame_end(data)
+    keep = _primary_locations(data[:end])
+    if keep is None:
+        return None
+    flags = iter(keep.tolist())
+    lines = []
+    for line in data[:end].split(b"\n") + _CONECT_RE.findall(data, end):
+        if line[:6] == b"HETATM" or line[:4] == b"ATOM":
+            if not next(flags):
+                continue
+            line = line[:16] + b" " + line[17:]
+        lines.append(line.rstrip(b"\r"))
+    return (b"\n".join(lines) + b"\nEND\n").decode("latin-1")
+
+
+def _pdb_charge(text):
+    """Formal charge from columns 79-80 ("2+", or "+2" from some programs)."""
+    match = _CHARGE_RE.fullmatch(text.strip())
+    if match is None:
+        return 0
+    size = int(match.group(1) or match.group(4))
+    return -size if "-" in match.group(0) else size
+
+
+def _pdb_topology(block, header, keep=None):
+    names, resnames, chains, resids, het, numbers, serials, icodes, charges = (
+        [],
         [],
         [],
         [],
@@ -422,9 +524,12 @@ def _pdb_topology(block, header):
         [],
         [],
     )
+    kept = None if keep is None else iter(keep.tolist())
     for line in block.split(b"\n"):
         rec = line[:6]
         if rec != b"HETATM" and line[:4] != b"ATOM":
+            continue
+        if kept is not None and not next(kept):
             continue
         text = line.decode("latin-1").rstrip("\r")
         is_het = rec == b"HETATM"
@@ -447,7 +552,8 @@ def _pdb_topology(block, header):
         names.append(name)
         resnames.append(resname)
         chains.append(text[21:22] or " ")
-        icodes.append(text[26:27])
+        icodes.append(text[26:27].strip())
+        charges.append(_pdb_charge(text[78:80]))
         het.append(is_het)
         numbers.append(z)
     n = len(numbers)
@@ -484,7 +590,11 @@ def _pdb_topology(block, header):
         chains=chains,
         hetatm=np.array(het, dtype=bool),
         ss=ss,
+        icodes=icodes if any(icodes) else None,
+        charges=np.array(charges, dtype=np.int8) if any(charges) else None,
     )
+    if keep is not None:
+        system.extra["alternate_atoms"] = int((~keep).sum())
     return system, serials
 
 
@@ -544,8 +654,10 @@ def open_pdb(path):
         first_start, first_end = ranges[0]
         block = mm[first_start:first_end]
         header = mm[0:first_end]
-        system, serials = _pdb_topology(block, header)
-        coords = parse_pdb_coords(block).astype(np.float32)
+        keep = _primary_locations(block)
+        system, serials = _pdb_topology(block, header, keep)
+        parse = _pdb_frame_parser(keep)
+        coords = parse(block)[0].astype(np.float32)
         if len(coords) != system.n_atoms or system.n_atoms == 0:
             raise FormatError("could not read the atom records")
         conect, orders = _pdb_conect(mm, serials)
@@ -558,9 +670,7 @@ def open_pdb(path):
     system.fixed_bonds = undetected_bonds(conect, coords, system.numbers)
     if len(ranges) == 1:
         return system, ArrayFrames(coords[None], default_box=default_box)
-    return system, _MappedFrames(
-        path, ranges, system.n_atoms, parse_pdb_frame, default_box
-    )
+    return system, _MappedFrames(path, ranges, system.n_atoms, parse, default_box)
 
 
 # ------------------------------------------------------------- line-periodic formats
@@ -874,6 +984,18 @@ def open_sdf(path):
 
 _PEEK = {"pdb": peek_pdb, "gro": peek_gro, "xyz": peek_xyz, "sdf": peek_sdf}
 _OPEN = {"pdb": open_pdb, "gro": open_gro, "xyz": open_xyz, "sdf": open_sdf}
+
+
+def load_notes(system):
+    """What the user should know about the atoms read, for the status bar."""
+    notes = ""
+    skipped = system.extra.get("alternate_atoms", 0)
+    if skipped:
+        notes += f"; {skipped} atoms in alternate locations left out"
+    unknown = int(((system.numbers == 0) & ~system.water_mask()).sum())
+    if unknown:
+        notes += f"; {unknown} atoms without a known element"
+    return notes
 
 
 def supported(path):

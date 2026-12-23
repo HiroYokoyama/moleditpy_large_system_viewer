@@ -445,6 +445,8 @@ class Controller:
                 self._mark_detached()
                 return
             positions = s.positions()
+            if s.mode == MODE_CONFORMERS:
+                s.swap_conformers()
             host.store_positions(self.mw, s.mol, positions)
             s.remember_host(positions)
             s.committed_index = s.index
@@ -778,7 +780,7 @@ class Controller:
         if not host.check_unsaved(mw):
             return True
         try:
-            mol = self._small_molecule(path)
+            mol, notes = self._small_molecule(path)
         except Exception as exc:
             logger.exception("Large System Viewer: cannot read %s", path)
             self._error(f"Cannot open {os.path.basename(path)}:\n{exc}")
@@ -791,17 +793,25 @@ class Controller:
             self._loading = False
         host.finish_file(mw, path)
         self._reset_view_later()
-        self.status(f"Loaded {os.path.basename(path)} ({mol.GetNumAtoms()} atoms)")
+        self.status(
+            f"Loaded {os.path.basename(path)} ({mol.GetNumAtoms()} atoms){notes}",
+            8000 if notes else 4000,
+        )
         return True
 
     def _small_molecule(self, path):
         from .system import SS_PROP, to_rdkit
 
         system, frames = formats.open_structure(path)
+        notes = formats.load_notes(system)
         if formats.format_of(path) == "pdb":
             from rdkit import Chem
 
-            mol = Chem.MolFromPDBFile(path, removeHs=False, sanitize=False)
+            text = formats.pdb_primary_block(path)
+            if text is None:
+                mol = Chem.MolFromPDBFile(path, removeHs=False, sanitize=False)
+            else:
+                mol = Chem.MolFromPDBBlock(text, removeHs=False, sanitize=False)
             if mol is not None and mol.GetNumAtoms() == system.n_atoms:
                 try:
                     Chem.SanitizeMol(mol)
@@ -810,8 +820,11 @@ class Controller:
                 if system.ss is not None:
                     for atom, code in zip(mol.GetAtoms(), system.ss.tolist()):
                         atom.SetIntProp(SS_PROP, int(code))
-                return mol
-        return to_rdkit(system, frames.read(0))
+                for atom, resname in zip(mol.GetAtoms(), system.resnames):
+                    if len(resname) == 4:  # RDKit reads three letters only
+                        atom.GetPDBResidueInfo().SetResidueName(resname)
+                return mol, notes
+        return to_rdkit(system, frames.read(0)), notes
 
     def open_trajectory(self, topology, trajectory=None, frame=0):
         """API entry: a structure file, optionally with a trajectory from a reader."""
@@ -928,7 +941,8 @@ class Controller:
         )
         self.status(
             f"Loaded {self.session.title}: {system.n_atoms} atoms, "
-            f"{frames.n_frames} frame(s) in {seconds:.1f} s{extra}",
+            f"{frames.n_frames} frame(s) in {seconds:.1f} s{extra}"
+            f"{formats.load_notes(system)}",
             8000,
         )
         return True
@@ -1002,9 +1016,11 @@ class Controller:
         s = self.session
         if s is None or not s.path:
             return {}
+        # While playing, the host molecule still holds the last settled frame.
+        frame = s.index if getattr(s, "mol", None) is None else s.committed_index
         state = {
             "path": s.path,
-            "frame": int(s.index),
+            "frame": int(frame),
             "representation": self.values["representation"],
         }
         trajectory = getattr(s, "trajectory_path", None)

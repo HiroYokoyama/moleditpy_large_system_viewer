@@ -31,6 +31,8 @@ class System:
     chains: list[str] | None = None
     hetatm: Optional["np.ndarray"] = None  # bool [N]
     ss: Optional["np.ndarray"] = None  # uint8 [N] of SS_COIL / SS_HELIX / SS_SHEET
+    icodes: list[str] | None = None  # PDB insertion codes, "" for none
+    charges: Optional["np.ndarray"] = None  # int8 [N], formal charges of the file
     fixed_bonds: Optional["np.ndarray"] = None  # file bonds no distance test finds
     extra: dict = field(default_factory=dict)
 
@@ -85,6 +87,8 @@ def from_rdkit(mol):
         system.resids = np.array([i.GetResidueNumber() for i in infos], dtype=np.int32)
         system.chains = [i.GetChainId() or " " for i in infos]
         system.hetatm = np.array([i.GetIsHeteroAtom() for i in infos], dtype=bool)
+        icodes = [i.GetInsertionCode().strip() for i in infos]
+        system.icodes = icodes if any(icodes) else None
         system.ss = np.array(
             [
                 a.GetIntProp(SS_PROP) if a.HasProp(SS_PROP) else SS_COIL
@@ -164,13 +168,16 @@ def to_rdkit(system, positions):
     for i, z in enumerate(system.numbers.tolist()):
         atom = Chem.Atom(int(z))
         atom.SetNoImplicit(True)
+        if system.charges is not None:
+            atom.SetFormalCharge(int(system.charges[i]))
         if has_res:
             info = Chem.AtomPDBResidueInfo(
                 _pdb_name(system.names[i]),
                 serialNumber=i + 1,
-                residueName=system.resnames[i][:3] if system.resnames else "UNK",
+                residueName=system.resnames[i] if system.resnames else "UNK",
                 residueNumber=int(system.resids[i]),
                 chainId=(system.chains[i] if system.chains else " ")[:1],
+                insertionCode=system.icodes[i] if system.icodes else "",
                 isHeteroAtom=bool(system.hetatm[i])
                 if system.hetatm is not None
                 else False,
