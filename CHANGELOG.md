@@ -8,6 +8,49 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.2.1 — 2026-12-23
+
+### Wrong results
+
+- PDB trajectories whose `CRYST1` line stands before each `MODEL` line (the
+  layout of `gmx trjconv`): every frame was shown with the box of the next
+  frame. Affected: constant-pressure trajectories opened with 1.2.0 or earlier.
+  Molecules repaired across the box were off by the change of the box between
+  two frames, also in the molecule given to MoleditPy. Constant-volume
+  trajectories were not affected. Open the file again; redo geometries taken
+  from repaired frames.
+- PDB files with alternate locations: every location was loaded as separate
+  atoms, so that atom count, formula, mass and electron count were too high.
+  Now each residue keeps its most occupied location (the first one when equal)
+  and the status bar tells how many atoms were left out. Affected: crystal
+  structures with alternate locations. Open the file again and redo input files
+  and values made from that molecule.
+- GRO files: Si, metals and other two-letter elements were read as S, F, C, P
+  or as atoms without an element. They are now recognised outside amino acids,
+  nucleotides and water. Names that can also mean carbon, hydrogen or nitrogen
+  (CA, CD, CO, HG, NB) are still read that way in upper case, unless the residue
+  has the same name. Affected: silica, metal surfaces, clays and
+  metalloproteins. Open the file again and redo input files made from it.
+- PDB insertion codes (residues 52 and 52A) were lost in the molecule given to
+  MoleditPy, so that MD System Builder could take two residues for one and drop
+  the atoms of the second. Affected: files with insertion codes and more than
+  2000 atoms or several models. Open the file again and prepare it again.
+- The formal charges in columns 79-80 of a PDB file were not read for the same
+  files; ions and ligands arrived neutral. Check total charges computed from
+  such molecules.
+
+### Fixed
+
+- A coordinate field that is blank, in a damaged or shifted PDB or GRO file, is
+  now an error instead of 0.0.
+- Stepping through the conformers of a molecule overwrote its first conformer.
+  The first conformer still shows the chosen frame, but the two are exchanged,
+  and going back to frame 1 restores the original order.
+- A project saved during playback reopened as "edited" and could not be played.
+- Residue names with four letters (POPC, POPE) are no longer cut to three in the
+  molecule given to MoleditPy.
+- The status bar tells how many atoms have no known element.
+
 ## 1.2.0 — 2026-12-22
 
 - Dynamic bonds (Structure tab, off by default): the bonds are found again in

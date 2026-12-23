@@ -233,3 +233,142 @@ def test_rdkit_roundtrip_and_session(tmp_path):
     session.detached = True
     assert not session.can_play
     session.close()
+
+
+def _atom(
+    serial, name, res, seq, x, alt=" ", icode=" ", occ=1.0, element="C", charge=""
+):
+    record = "HETATM" if res in ("CA", "SO4") else "ATOM  "
+    return (
+        f"{record}{serial:5d} {name:<4s}{alt}{res:<4s}A{seq:4d}{icode}   "
+        f"{x:8.3f}{0.0:8.3f}{0.0:8.3f}{occ:6.2f}{0.0:6.2f}          {element:>2s}{charge}"
+    )
+
+
+def _write_pdb(path, *lines):
+    path.write_text("\n".join(lines) + "\nEND\n", encoding="utf-8")
+    return str(path)
+
+
+def test_pdb_box_before_model_belongs_to_the_following_frame(tmp_path):
+    lines = []
+    for k, a in enumerate((20.0, 21.0, 22.0)):
+        lines += [
+            f"TITLE     frame t= {k}",
+            f"CRYST1{a:9.3f}{a:9.3f}{a:9.3f}  90.00  90.00  90.00 P 1           1",
+            f"MODEL     {k + 1:4d}",
+            _atom(1, " CA", "GLY", 1, float(k)),
+            "TER",
+            "ENDMDL",
+        ]
+    _, frames = formats.open_structure(_write_pdb(tmp_path / "npt.pdb", *lines))
+    assert frames.n_frames == 3
+    read = [frames.read_frame(k) for k in range(3)]
+    assert [round(float(box[0, 0]), 3) for _, box in read] == [20.0, 21.0, 22.0]
+    assert [float(pos[0, 0]) for pos, _ in read] == [0.0, 1.0, 2.0]
+    frames.close()
+
+
+def test_pdb_keeps_one_alternate_location_in_every_frame(tmp_path):
+    atoms = [
+        _atom(1, " N", "SER", 1, 0.0),
+        _atom(2, " CB", "SER", 1, 2.0, alt="A", occ=0.3),
+        _atom(3, " CB", "SER", 1, 2.5, alt="B", occ=0.7),
+        _atom(4, " OG", "SER", 1, 3.0, alt="A", occ=0.3),
+        _atom(5, " OG", "SER", 1, 3.5, alt="B", occ=0.7),
+        _atom(6, " CB", "ALA", 2, 9.0, alt="A", occ=0.5),
+        _atom(7, " CB", "ALA", 2, 9.5, alt="B", occ=0.5),
+        _atom(8, " CB", "SER", 3, 12.0, alt="A", occ=0.6),
+        _atom(9, " CB", "THR", 3, 12.5, alt="B", occ=0.4),
+        _atom(10, " CG2", "THR", 3, 13.5, alt="B", occ=0.4),
+    ]
+    models = ["MODEL        1", *atoms, "ENDMDL", "MODEL        2", *atoms, "ENDMDL"]
+    path = _write_pdb(tmp_path / "alt.pdb", *models)
+    assert formats.peek(path).n_atoms == 5
+    system, frames = formats.open_structure(path)
+    for index in range(2):
+        assert frames.read(index)[:, 0].tolist() == [0.0, 2.5, 3.5, 9.0, 12.0]
+    assert system.resnames == ["SER"] * 3 + ["ALA", "SER"]
+    assert "5 atoms in alternate locations left out" in formats.load_notes(system)
+    frames.close()
+
+
+def test_pdb_long_atom_names_are_not_alternate_locations(tmp_path):
+    path = _write_pdb(
+        tmp_path / "long.pdb",
+        _atom(1, "C100", "LIG", 1, 0.0, alt="1"),
+        _atom(2, "C100", "LIG", 1, 1.5, alt="2"),
+    )
+    assert formats.open_structure(path)[0].n_atoms == 2
+
+
+def test_pdb_insertion_codes_charges_and_long_residue_names(tmp_path):
+    pytest.importorskip("rdkit")
+    from large_system_viewer.system import from_rdkit, to_rdkit
+
+    path = _write_pdb(
+        tmp_path / "codes.pdb",
+        _atom(1, " CA", "SER", 82, 0.0, icode="A"),
+        _atom(2, " CA", "SER", 82, 5.0, icode="B"),
+        _atom(3, "CA", "CA", 90, 10.0, element="CA", charge="2+"),
+        _atom(4, " O1", "SO4", 91, 15.0, element="O", charge="1-"),
+        _atom(5, " C1", "POPC", 92, 20.0),
+    )
+    system, frames = formats.open_structure(path)
+    mol = to_rdkit(system, frames.read(0))
+    infos = [a.GetPDBResidueInfo() for a in mol.GetAtoms()]
+    assert [i.GetInsertionCode() for i in infos[:3]] == ["A", "B", ""]
+    assert [a.GetFormalCharge() for a in mol.GetAtoms()] == [0, 0, 2, -1, 0]
+    assert infos[4].GetResidueName() == "POPC"
+    assert from_rdkit(mol)[0].icodes[:2] == ["A", "B"]
+
+
+def test_blank_coordinate_is_an_error_not_zero(tmp_path):
+    good = _atom(1, " CA", "GLY", 1, 1.0)
+    blank = good[:30] + " " * 8 + good[38:]
+    path = _write_pdb(tmp_path / "blank.pdb", good, blank)
+    with pytest.raises(formats.FormatError, match="cannot read coordinate"):
+        formats.open_structure(path)
+
+
+@pytest.mark.parametrize(
+    "name, resname, expected",
+    [
+        ("SI1", "SIL", "Si"),
+        ("Si", "MOL", "Si"),
+        ("FE", "HEM", "Fe"),
+        ("CU", "SURF", "Cu"),
+        ("PT", "PT", "Pt"),
+        ("AU", "SLAB", "Au"),
+        ("AGB", "SLAB", "Ag"),
+        ("AL", "CLAY", "Al"),
+        ("CD", "CD", "Cd"),
+        ("CD1", "LEU", "C"),
+        ("CA", "NALA", "C"),
+        ("Cd", "HISE", "C"),
+        ("SG", "CYS2", "S"),
+        ("CA", "LIG", "C"),
+        ("CO", "LIG", "C"),
+        ("HG11", "LIG", "H"),
+        ("MW", "SOL", "M"),
+        ("Cl1", "LIG", "Cl"),
+    ],
+)
+def test_gro_element_from_atom_name(name, resname, expected):
+    from large_system_viewer.elements import guess_name_element
+
+    assert guess_name_element(name, resname) == expected
+
+
+def test_atoms_without_an_element_are_reported(tmp_path):
+    path = tmp_path / "x.gro"
+    rows = [("SOL", "MW"), ("LIG", "X1"), ("LIG", "C1")]
+    body = [
+        f"{1:5d}{res:<5s}{name:>5s}{k:5d}{k:8.3f}{0:8.3f}{0:8.3f}"
+        for k, (res, name) in enumerate(rows, 1)
+    ]
+    path.write_text(
+        "\n".join(["t", "3", *body, "   9.0   9.0   9.0"]) + "\n", encoding="utf-8"
+    )
+    system, _ = formats.open_structure(str(path))
+    assert formats.load_notes(system) == "; 1 atoms without a known element"

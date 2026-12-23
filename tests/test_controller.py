@@ -273,3 +273,62 @@ def test_show_frame_puts_the_title_in_the_status_bar(env, monkeypatch, tmp_path)
     c.session = Session(*formats.open_structure(str(path)), MODE_VIEW_ONLY)
     c.show_frame(2, commit=False)
     assert messages == ["Frame 3/3: step 2"]
+
+
+def test_small_pdb_uses_the_same_alternate_location(env, tmp_path):
+    pytest.importorskip("rdkit")
+    c, _calls, _state, _tmp = env
+    line = "ATOM  {:5d}  {:<3s}{}SER A   1    {:8.3f}   0.000   0.000{:6.2f}  0.00           {}"
+    path = tmp_path / "alt.pdb"
+    path.write_text(
+        "\n".join(
+            [
+                line.format(1, "CA", " ", 0.0, 1.0, "C"),
+                line.format(2, "CB", "A", 1.5, 0.3, "C"),
+                line.format(3, "CB", "B", 1.6, 0.7, "C"),
+                "END",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    mol, notes = c._small_molecule(str(path))
+    assert mol.GetConformer().GetPositions()[:, 0].tolist() == [0.0, 1.6]
+    assert "1 atoms in alternate locations left out" in notes
+
+
+def test_project_saved_while_playing_keeps_the_settled_frame(env):
+    c, _calls, _state, _ = env
+    c.session = SimpleNamespace(
+        path="/x/a.gro", index=7, committed_index=2, mol=object()
+    )
+    assert c.state()["frame"] == 2
+    c.session.mol = None  # view-only: nothing but the shown frame exists
+    assert c.state()["frame"] == 7
+
+
+def test_stepping_through_conformers_loses_none(env, monkeypatch):
+    Chem = pytest.importorskip("rdkit.Chem")
+    from large_system_viewer.session import MODE_CONFORMERS, Session
+    from large_system_viewer.system import from_rdkit
+
+    c, _calls, _state, _ = env
+    monkeypatch.setattr(host, "redraw", lambda _mw: None)
+    monkeypatch.setattr(host, "view3d", lambda _mw: None)
+    mol = Chem.RWMol()
+    mol.AddAtom(Chem.Atom(6))
+    for x in range(4):
+        conformer = Chem.Conformer(1)
+        conformer.SetAtomPosition(0, (float(x), 0.0, 0.0))
+        mol.AddConformer(conformer, assignId=True)
+    system, frames = from_rdkit(mol)
+    c.session = Session(system, formats.ArrayFrames(frames), MODE_CONFORMERS, mol=mol)
+
+    def shown():
+        return [conf.GetPositions()[0, 0] for conf in mol.GetConformers()]
+
+    c.show_frame(2, commit=True)
+    assert shown()[0] == 2.0 and sorted(shown()) == [0.0, 1.0, 2.0, 3.0]
+    c.show_frame(3, commit=True)
+    assert shown()[0] == 3.0 and sorted(shown()) == [0.0, 1.0, 2.0, 3.0]
+    c.show_frame(0, commit=True)
+    assert shown() == [0.0, 1.0, 2.0, 3.0]
