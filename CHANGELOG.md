@@ -8,6 +8,14 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.2.2 — 2026-12-25
+
+### Changed
+
+- The co-author is now listed in the plugin's author field
+  (`PLUGIN_AUTHOR = "HiroYokoyama, 13ray0914"`) instead of the end of the
+  description, so the Plugin Explorer links both authors.
+
 ## 1.2.1 — 2026-12-23
 
 ### Wrong results
