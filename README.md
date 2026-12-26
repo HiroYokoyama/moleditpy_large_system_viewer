@@ -225,7 +225,7 @@ change would raise `api_version`. Names starting with `_` are internal.
 ## Installation
 
 1. Ensure MoleditPy (pip) is installed.
-2. Install **Large System Viewer** from the [MoleditPy Plugin Explorer](https://hiroyokoyama.github.io/moleditpy-plugins/explorer/?q=Large+System+Viewer),
+2. Install **Large System Viewer** from the [MoleditPy Plugin Explorer](https://hiroyokoyama.github.io/moleditpy-plugins/explorer/?n=Large+System+Viewer),
    or copy the `large_system_viewer/` folder into your plugins directory:
    - **Windows**: `C:\Users\<YourName>\.moleditpy\plugins\`
    - **Linux / macOS**: `~/.moleditpy/plugins/`
