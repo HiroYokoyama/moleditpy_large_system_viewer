@@ -123,7 +123,7 @@ reacts to the mouse wheel only after you click it, so scrolling never changes a 
 
 | Tab | Settings |
 |---|---|
-| Structure | representation, frames per second, step, loop, play back and forth |
+| Structure | representation, frames per second, step, loop, play back and forth, dynamic bonds and their atom limit |
 | Selections | named groups, visibility, representation, opacity, and color |
 | Appearance | use MoleditPy appearance settings, ball atom scale, ball bond radius, spacefill scale, licorice radius, colour bonds by atom, bond colour, specular, specular power, show hydrogens, show water, atom opacity, ligand style for Ribbon + Ligands |
 | Ribbon | colour by (secondary structure / rainbow / chain / single colour), helix, sheet, coil and single colours, helix/sheet width, coil width, smoothness, opacity |
@@ -145,10 +145,13 @@ in view-only mode opens its files again.
 - Atom labels, aromatic rings and stereo labels are not drawn in the Fast style. Double and
   triple bonds known from an SDF file or the MoleditPy molecule are drawn as parallel
   cylinders; aromatic bonds, and all bonds found by distance, are drawn as single bonds.
-- Bonds come from the structure's first frame (distance test plus PDB `CONECT`), so
+- By default bonds come from the structure's first frame (distance test plus PDB `CONECT`), so
   that frame should hold whole molecules (GROMACS `.gro` output does). Later frames
   split by the box are repaired along those bonds; a bond across the box in the first
   frame itself is not found.
+- **Dynamic bonds** (Structure tab, off by default) finds the bonds again in every frame of
+  a multi-frame file in the Fast style, up to an atom limit (30,000 by default). The
+  molecule in MoleditPy keeps the bonds of the file.
 - Secondary structure comes from PDB `HELIX`/`SHEET` records; MD output without them is
   drawn as coil. Binary trajectories (XTC, TRR, DCD) need a reader plugin such as the
   MD Trajectory Viewer.

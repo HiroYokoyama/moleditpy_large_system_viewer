@@ -1,6 +1,6 @@
 # Large System Viewer Design
 
-Status: v1.0.5 (2026-12-14); first written for v0.1.0 (2026-11-26)
+Status: v1.2.2 (2026-12-25); first written for v0.1.0 (2026-11-26)
 
 A MoleditPy plugin that displays large systems (proteins, solvated MD boxes) and plays
 trajectories without the cost of the standard 3D styles. It needs no changes to the host
@@ -213,7 +213,7 @@ The toolbar (bottom or top of the main window) holds the representation, first /
 play-pause / next / last, a frame slider and number, and a Settings button. Styles are
 changed through MoleditPy's own 3D Style menu. It is shown while a session exists or the Fast style is active.
 
-The settings are tabs (Structure, Appearance, Ribbon, Box, Behaviour) in a tool window that
+The settings are tabs (Structure, Selections, Appearance, Ribbon, Box, Behaviour) in a tool window that
 opens near the main window's right edge on first show, or in a right-hand dock
 (`panel_mode`). They open by themselves when a large structure arrives unless
 `auto_open_panel` is off, and from Settings > Large System Viewer Settings... Spin boxes,
