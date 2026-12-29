@@ -196,6 +196,9 @@ def to_rdkit(system, positions):
     rw.AddConformer(conf, assignId=True)
     mol = rw.GetMol()
     mol.UpdatePropertyCache(strict=False)
+    if orders is None or not (np.asarray(orders) > 1).any():
+        # The host's own mark: 1 also stands for an order the file does not give
+        mol.SetIntProp("_xyz_skip_checks", 1)
     return mol
 
 

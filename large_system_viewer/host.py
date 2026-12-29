@@ -292,7 +292,8 @@ def load_molecule(mw, mol):
     set_molecule_quietly(mw, mol)
     _call(mw, "set_atom_id_to_rdkit_idx_map", {})
     if hasattr(mw, "is_xyz_derived"):
-        mw.is_xyz_derived = False
+        # Without bond orders the host offers no 3D optimization, as for an XYZ file
+        mw.is_xyz_derived = bool(mol is not None and mol.HasProp("_xyz_skip_checks"))
     view3d(mw).draw_molecule_3d(mol)
     enter_viewer_mode(mw, True)
     v3d = view3d(mw)
