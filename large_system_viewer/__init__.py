@@ -10,7 +10,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "Large System Viewer"
-PLUGIN_VERSION = "1.2.2"
+PLUGIN_VERSION = "1.2.3"
 PLUGIN_AUTHOR = "HiroYokoyama, 13ray0914"
 PLUGIN_DESCRIPTION = (
     "Fast display of large systems: proteins (ribbons), solvated MD boxes and "

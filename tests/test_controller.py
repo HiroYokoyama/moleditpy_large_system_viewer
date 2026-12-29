@@ -332,3 +332,24 @@ def test_stepping_through_conformers_loses_none(env, monkeypatch):
     assert shown()[0] == 3.0 and sorted(shown()) == [0.0, 1.0, 2.0, 3.0]
     c.show_frame(0, commit=True)
     assert shown() == [0.0, 1.0, 2.0, 3.0]
+
+
+@pytest.mark.parametrize(("orders", "unknown"), [(None, True), ([1, 1], True), ([2, 1], False)])
+def test_host_knows_when_bond_orders_are_unknown(orders, unknown):
+    """The host must not optimize bonds that come from the distances alone."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from large_system_viewer import host
+    from large_system_viewer.system import System, to_rdkit
+
+    system = System(
+        numbers=np.array([6, 8, 1], dtype=np.uint8),
+        bonds=np.array([[0, 1], [0, 2]]),
+        bond_orders=None if orders is None else np.array(orders, dtype=np.uint8),
+    )
+    mol = to_rdkit(system, [[0, 0, 0], [1.2, 0, 0], [-0.6, 0.9, 0]])
+    assert bool(mol.HasProp("_xyz_skip_checks")) is unknown
+    mw = MagicMock(is_xyz_derived=not unknown)
+    host.load_molecule(mw, mol)
+    assert mw.is_xyz_derived is unknown
