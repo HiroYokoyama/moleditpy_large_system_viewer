@@ -97,6 +97,9 @@ reloaded.
   neither the frame nor `default_box` gives a cell, the structure file's cell is used.
 - Return coordinates as the file stores them, wrapped or not: LSV repairs molecules
   split by the box along the structure's bonds (the `whole_molecules` setting).
+- What LSV shows, and writes into the host molecule, may differ from the file by whole box
+  vectors per molecule (`whole_molecules`, and `compact_cell` since LSV 1.4.0). An analysis
+  should read the files named by `current()`, not the coordinates of the host molecule.
 - Frames are read on demand (LSV caches the last 8). Read lazily: index frame offsets
   when the reader is created and seek on `read_frame`, so files larger than memory work.
 - `read_frame` is called on the GUI thread; aim for well under 100 ms per frame on

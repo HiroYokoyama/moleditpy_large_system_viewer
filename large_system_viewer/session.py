@@ -28,6 +28,7 @@ class Session:
         mol=None,
         trajectory_path=None,
         whole=False,
+        compact=False,
     ):
         self.system = system
         self.frames = frames
@@ -43,6 +44,9 @@ class Session:
         self.ribbon_values = None  # RibbonValues from another plugin
         self.whole = bool(whole)  # keep bonded molecules whole across the box
         self._whole_plan = None
+        self.compact = bool(compact)  # every molecule at its image nearest the center
+        self._compact_plan = None
+        self._home = None  # center in the first frame
         self._cache = OrderedDict()
 
     @property
@@ -70,14 +74,26 @@ class Session:
 
     def frame(self, index):
         """(positions float32 [N, 3], box or None) for a frame, cached."""
+        return self._shown(index)[:2]
+
+    def center(self, index=None):
+        """Center of the compact cell of a frame, or None when it is not compact."""
+        return self._shown(self.index if index is None else index)[2]
+
+    def _shown(self, index):
+        """(positions, box, center) as displayed."""
         index = int(index) % max(self.n_frames, 1)
         hit = self._cache.get(index)
         if hit is not None:
             self._cache.move_to_end(index)
             return hit
-        value = self.frames.read_frame(index)
-        if self.whole and value[1] is not None:
-            value = (self._make_whole(value[0], value[1]), value[1])
+        positions, box = self.frames.read_frame(index)
+        center = None
+        if box is not None and (self.whole or self.compact):
+            positions = self._make_whole(positions, box)
+        if box is not None and self.compact:
+            positions, center = self._make_compact(positions, box, index)
+        value = (positions, box, center)
         self._cache[index] = value
         if len(self._cache) > _CACHE_FRAMES:
             self._cache.popitem(last=False)
@@ -91,6 +107,31 @@ class Session:
         self.whole = whole
         self._cache.clear()
         return True
+
+    def set_compact(self, compact):
+        """Turn the compact cell on or off; True when that changes the frames."""
+        compact = bool(compact)
+        if compact == self.compact:
+            return False
+        self.compact = compact
+        self._cache.clear()
+        return True
+
+    def _make_compact(self, positions, box, index):
+        from .compact import CompactPlan
+
+        if self._compact_plan is None:
+            self._compact_plan = CompactPlan(self.system)
+        plan = self._compact_plan
+        if self._home is None and index != 0 and len(plan.solute):
+            first, first_box = self.frames.read_frame(0)
+            if first_box is not None:
+                first = self._make_whole(first, first_box)
+                self._home = plan.apply(first, first_box, self.origin())[1]
+        positions, center = plan.apply(positions, box, self.origin(), self._home)
+        if self._home is None and index == 0:
+            self._home = center
+        return positions, center
 
     def _make_whole(self, positions, box):
         from . import pbc

@@ -12,6 +12,7 @@ except ImportError:  # pragma: no cover - numpy is a host dependency
     np = None
 
 from . import elements, overlay, ribbon_values
+from .compact import Cell
 from .settings import RIBBON_REPRESENTATIONS, appearance, hex_to_rgb
 
 logger = logging.getLogger(__name__)
@@ -261,6 +262,14 @@ def cell_corners(box, origin=None):
     return np.array(corners)
 
 
+def cell_outline(box, origin=None, center=None):
+    """(points, edges) of the periodic cell: compact around a center when given."""
+    if center is None:
+        return cell_corners(box, origin), _BOX_EDGES
+    points, edges = Cell(box).outline()
+    return points + np.asarray(center, dtype=np.float64), edges
+
+
 class _Atoms:
     """The VTK molecule of one group of atoms, whose bonds can be replaced."""
 
@@ -343,10 +352,12 @@ class FastScene:
         origin=None,
         selections=(),
         topology=None,
+        center=None,
     ):
         """(Re)create every actor. Returns the representation actually drawn.
 
         topology is the (bonds, orders) to draw instead of the system's own.
+        center is that of the compact cell, None for the box as the file gives it.
         """
         vtk = _vtk()
         self.remove()
@@ -422,7 +433,7 @@ class FastScene:
                 "atoms",
             )
         if box is not None and options.get("show_box", True):
-            self._build_box(vtk, box, options, origin)
+            self._build_box(vtk, box, options, origin, center)
         if "ribbon" in self.actors and self._ribbon_colors["mode"] == "values":
             self._build_color_scale(system, options)
         return rep
@@ -679,19 +690,21 @@ class FastScene:
         )
         scalars.Modified()
 
-    def _build_box(self, vtk, box, options, origin=None):
-        poly = vtk["vtkPolyData"]()
+    @staticmethod
+    def _set_outline(vtk, poly, points, edges):
         pts = vtk["vtkPoints"]()
-        pts.SetData(
-            vtk["numpy_to_vtk"](cell_corners(box, origin).astype(np.float32), deep=True)
-        )
+        pts.SetData(vtk["numpy_to_vtk"](points.astype(np.float32), deep=True))
         poly.SetPoints(pts)
         lines = vtk["vtkCellArray"]()
-        for a, b in _BOX_EDGES:
+        for a, b in edges:
             lines.InsertNextCell(2)
             lines.InsertCellPoint(a)
             lines.InsertCellPoint(b)
         poly.SetLines(lines)
+
+    def _build_box(self, vtk, box, options, origin=None, center=None):
+        poly = vtk["vtkPolyData"]()
+        self._set_outline(vtk, poly, *cell_outline(box, origin, center))
         mapper = vtk["vtkPolyDataMapper"]()
         mapper.SetInputData(poly)
         actor = vtk["vtkActor"]()
@@ -705,7 +718,7 @@ class FastScene:
 
     # ----------------------------------------------------------------- update
 
-    def update(self, positions, box=None, origin=None, topology=None):
+    def update(self, positions, box=None, origin=None, topology=None, center=None):
         """Move the existing actors to new coordinates without rebuilding them.
 
         topology, when given, is the (bonds, orders) of the new frame.
@@ -728,10 +741,8 @@ class FastScene:
             self._ribbon_append.Modified()
             self._ribbon_append.Update()
         if self._box_points is not None and box is not None:
-            target = vtk["vtk_to_numpy"](self._box_points.GetPoints().GetData())
-            target[:] = cell_corners(box, origin)
-            self._box_points.GetPoints().Modified()
-            self._box_points.Modified()
+            # The compact cell may gain or lose edges when the box changes its shape.
+            self._set_outline(vtk, self._box_points, *cell_outline(box, origin, center))
 
     # ----------------------------------------------------------------- state
 

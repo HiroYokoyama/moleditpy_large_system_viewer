@@ -8,6 +8,19 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## 1.4.0 — 2027-01-01
+
+### Added
+
+- **Compact cell shape** (Box tab, off by default): shows every molecule of a file at its
+  periodic image nearest to the center, and draws the box as the cell around that center.
+  A rhombic dodecahedron or truncated octahedron, which MD programs store as a tilted box,
+  gets its own shape; a rectangular box stays rectangular. The edges are calculated from
+  the box vectors, so any triclinic box works. The center is the protein or nucleic acid
+  with all its chains, otherwise the largest molecule that exists once, otherwise the
+  center of the box. Molecules move by whole box vectors only; the file and its box do
+  not change.
+
 ## 1.3.0 — 2027-01-01
 
 ### Added

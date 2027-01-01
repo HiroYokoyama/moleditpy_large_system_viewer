@@ -383,7 +383,7 @@ _NUCLEIC_RESIDUES = frozenset(
 ) | frozenset(("ADE", "CYT", "GUA", "THY", "URA"))
 
 
-def _is_biopolymer(residue):
+def is_biopolymer(residue):
     """True for amino acids, their GROMACS and AMBER variants, and nucleotides."""
     return (
         residue in _PROTEIN_RESIDUES
@@ -423,7 +423,7 @@ def guess_name_element(name, resname=""):
     ):
         return ion
     residue = resname.strip().upper()
-    if not _is_biopolymer(residue) and residue not in WATER_RESIDUES:
+    if not is_biopolymer(residue) and residue not in WATER_RESIDUES:
         metal = _two_letter_element(stripped, residue)
         if metal:
             return metal
