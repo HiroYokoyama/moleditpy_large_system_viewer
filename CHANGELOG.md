@@ -8,7 +8,7 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
-## Unreleased
+## 1.3.0 — 2027-01-01
 
 ### Added
 
