@@ -93,7 +93,13 @@ GROUP_KEYS = {
         "ribbon_coil_width",
         "ribbon_subdivide",
     ),
-    "box": ("show_box", "box_color", "box_line_width", "whole_molecules"),
+    "box": (
+        "show_box",
+        "box_color",
+        "box_line_width",
+        "whole_molecules",
+        "compact_cell",
+    ),
     "behaviour": (
         "large_action",
         "switch_threshold",
@@ -1014,6 +1020,18 @@ class SettingsPanel(_Playback, QWidget):
             "so no bond is drawn across the box."
         )
         form.addRow(whole)
+        compact = self._check("compact_cell", "Compact cell shape")
+        compact.setToolTip(
+            "Shows every molecule of a file at its periodic image nearest to the "
+            "center, and the box as the cell around that center: a rhombic "
+            "dodecahedron, a truncated octahedron, or whatever the box vectors give.\n"
+            "The center is the protein or nucleic acid with all its chains, otherwise "
+            "the largest molecule that exists once, otherwise the center of the box. "
+            "Ligands stay beside the solute.\n"
+            "Molecules are kept whole and move by whole box vectors; the file does "
+            "not change."
+        )
+        form.addRow(compact)
         box.addLayout(form)
         self._add_reset(box, "box")
         return page

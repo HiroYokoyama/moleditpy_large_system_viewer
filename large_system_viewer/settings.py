@@ -92,6 +92,7 @@ DEFAULTS = {
     "box_color": "#FFC107",
     "box_line_width": 2.0,
     "whole_molecules": True,  # repair molecules split by the box in file frames
+    "compact_cell": False,  # molecules around the center, in the Wigner-Seitz cell
     # Playback
     "fps": 10,
     "stride": 1,

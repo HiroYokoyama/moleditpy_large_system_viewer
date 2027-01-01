@@ -288,8 +288,45 @@ def test_restore_accepts_projects_saved_either_way(ctrl):
     assert c.session.detached and c.session.whole
 
 
+def test_compact_setting_and_projects_saved_either_way(ctrl, monkeypatch):
+    from large_system_viewer import api
+    from large_system_viewer.system import to_rdkit
+
+    c, log, gro, traj = ctrl
+    frames = _split_frames().read(0) + np.array([[0, 0, 0]] * 3 + [[10, 0, 0]] * 3)
+    moved = formats.ArrayFrames(np.array([frames, frames + 0.5]), default_box=BOX)
+    api.register_reader(c.mw, ".fake", lambda path, n_atoms: moved)
+    assert c.open_trajectory(gro, traj)
+    system, off = c.session.system, c.session.positions(0).copy()
+    c.set_value("compact_cell", True)
+    on = log["stored"][-1]
+    assert c.session.compact and not np.allclose(on, off)
+    assert not c.session.detached and _oh(on) < 1.2
+    c.step(1)
+    assert not c.session.detached
+
+    later = []
+    monkeypatch.setattr(c, "_later", lambda fn, delay_ms=0: later.append(fn))
+    data = {"path": gro, "trajectory": traj}
+    for setting, saved, expected in ((False, on, off), (True, off, on), (True, on, on)):
+        c.values["compact_cell"] = setting
+        assert c._apply_restore(data, to_rdkit(system, saved))
+        assert not c.session.detached
+        while later:  # what the host runs after loading the project
+            later.pop(0)()
+        assert c.session.compact is setting and not c.session.detached
+        mol = c.session.mol
+        assert np.allclose(mol.GetConformer().GetPositions(), expected, atol=1e-3)
+
+    edited = to_rdkit(system, off)
+    edited.GetConformer().SetAtomPosition(0, (1.0, 1.0, 1.0))
+    assert c._apply_restore(data, edited)
+    assert c.session.detached and c.session.compact
+
+
 def test_setting_default_and_reset_group():
     assert settings.DEFAULTS["whole_molecules"] is True
     from large_system_viewer import panel
 
     assert "whole_molecules" in panel.GROUP_KEYS["box"]
+    assert "compact_cell" in panel.GROUP_KEYS["box"]

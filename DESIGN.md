@@ -1,6 +1,6 @@
 # Large System Viewer Design
 
-Status: v1.3.0 (2027-01-01); first written for v0.1.0 (2026-11-26)
+Status: v1.4.0 (2027-01-01); first written for v0.1.0 (2026-11-26)
 
 A MoleditPy plugin that displays large systems (proteins, solvated MD boxes) and plays
 trajectories without the cost of the standard 3D styles. It needs no changes to the host
@@ -57,6 +57,7 @@ large_system_viewer/
   settings.py   plugin settings (settings.json)
   api.py        the trajectory API for other plugins (reader table, hub, molecule property)
   pbc.py        keeping molecules whole across the periodic box
+  compact.py    compact cell: nearest images around the solute, edges of the Wigner-Seitz cell
 ```
 
 Dependencies on host internals are confined to `host.py`, so a host refactor has one
@@ -208,6 +209,27 @@ Specified for plugin authors in [docs/TRAJECTORY_API.md](docs/TRAJECTORY_API.md)
   molecule of a new session is built from the repaired frame 0, so the commit check does
   not detach it; a project saved with the setting off is restored with it off for that
   session. Conformer sessions (editor molecules) are never repaired.
+- Compact cell (`compact.py`, v1.4.0): with `compact_cell` on, `Session.frame()` also moves
+  each molecule (bonds of the file) by box vectors into the Wigner-Seitz cell around a
+  center, and `Session.center()` tells the scene where to draw that cell. Molecules are
+  made whole first, whatever `whole_molecules` says.
+  - Nearest image: the box is Minkowski-reduced, the fractions are rounded, and a vector
+    still outside a plane of the cell is moved through it until none is left. Rounding
+    alone is wrong near the corners of a tilted cell.
+  - Edges: corners are the points where three planes of the 26 neighbour vectors meet
+    inside all others; corners split by the rounding of the box in the file are merged.
+  - Solute: molecules of several residues with amino acids or nucleotides, otherwise the
+    largest molecule that exists once. Its chains, and other molecules with no more copies
+    than it has chains (ligands), are joined by the image with the most contacts, which
+    does not depend on how the complex is turned. Ligands do not move the center. More
+    than 100 such molecules count as a solution, centered on the box.
+  - The solute is shown at the image nearest to its place in the first frame, so a frame
+    looks the same however it is reached. It changes its image only after drifting about
+    half a cell from there.
+  - The host molecule holds the coordinates shown, as with whole molecules, so picking and
+    measurement fit the view. Projects are matched with the setting on and off, then follow
+    the current setting. The trajectory API hands out file paths, never coordinates.
+  - Cost: about 35 ms per frame at 179,000 atoms with 8 protein chains.
 
 ## 6. UI (toolbar and settings)
 

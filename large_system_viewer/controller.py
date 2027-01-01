@@ -59,6 +59,8 @@ _DISPLAY_KEYS = frozenset(
     )
 )
 
+_FRAME_KEYS = ("whole_molecules", "compact_cell")  # change the coordinates shown
+
 
 def _conformer_positions(mol):
     """The host molecule's coordinates, or None without a conformer."""
@@ -144,8 +146,8 @@ class Controller:
         settings.save(self.values)
         if key in _DISPLAY_KEYS:
             self.refresh()
-        if key == "whole_molecules":
-            self._apply_whole()
+        if key in _FRAME_KEYS:
+            self._apply_frame_settings()
         if key == "panel_mode":
             self._later(self._move_panel)
         elif key in ("show_toolbar", "toolbar_area"):
@@ -167,8 +169,8 @@ class Controller:
             settings.save(self.values)
             if hidden or any(k in _DISPLAY_KEYS for k in changed):
                 self.refresh()
-            if "whole_molecules" in changed:
-                self._apply_whole()
+            if any(k in _FRAME_KEYS for k in changed):
+                self._apply_frame_settings()
         self._sync_panel()
 
     def reset_settings(self):
@@ -364,7 +366,11 @@ class Controller:
         if mol is None:
             if s is not None and s.mode == MODE_VIEW_ONLY:
                 self._render(
-                    s.positions(), s.box(), reset_camera=False, origin=s.origin()
+                    s.positions(),
+                    s.box(),
+                    reset_camera=False,
+                    origin=s.origin(),
+                    center=s.center(),
                 )
             else:
                 camera = host.begin_scene(self.mw)
@@ -394,6 +400,7 @@ class Controller:
             reset_camera=False,
             origin=None if s.detached else s.origin(),
             index=s.committed_index,
+            center=None if s.detached else s.center(s.committed_index),
         )
         host.set_picking_positions(self.mw, positions)
 
@@ -413,7 +420,9 @@ class Controller:
         )
         self.session.remember_host(_conformer_positions(mol))
 
-    def _render(self, positions, box, reset_camera, origin=None, index=None):
+    def _render(
+        self, positions, box, reset_camera, origin=None, index=None, center=None
+    ):
         from .render import FastScene
 
         s = self.session
@@ -429,6 +438,7 @@ class Controller:
                 origin,
                 selections=tuple(self.named_selections.values()),
                 topology=self._frame_topology(positions),
+                center=center,
             )
             self.fallback_reason = self.scene.fallback_reason
             self._show_time(s.index if index is None else index)
@@ -473,12 +483,13 @@ class Controller:
             return None
         return bonds.frame_bonds(s.system, positions)
 
-    def _apply_whole(self):
-        """Re-read the shown frame after the whole-molecules setting changed."""
+    def _apply_frame_settings(self):
+        """Re-read the shown frame after one of the _FRAME_KEYS changed."""
         s = self.session
         if s is None or not s.path or s.detached:
             return
-        if s.set_whole(self.values["whole_molecules"]):
+        changed = s.set_whole(self.values["whole_molecules"])
+        if s.set_compact(self.values["compact_cell"]) or changed:
             self.pause(commit=False)
             self.show_frame(s.index, commit=True)
 
@@ -492,6 +503,7 @@ class Controller:
                 self.session.box(),
                 reset_camera=False,
                 origin=self.session.origin(),
+                center=self.session.center(),
             )
             self._sync_panel()
         else:
@@ -509,6 +521,7 @@ class Controller:
         s.index = index
         try:
             positions, box = s.frame(index)
+            center = s.center(index)
         except Exception:
             logger.exception("Large System Viewer: cannot read frame %d", index + 1)
             self.pause(commit=False)
@@ -519,11 +532,17 @@ class Controller:
                 topology = None
                 if self.values["dynamic_bonds"] and self.scene.draws_bonds:
                     topology = self._frame_topology(positions)
-                self.scene.update(positions, box, s.origin(), topology)
+                self.scene.update(positions, box, s.origin(), topology, center)
                 self._show_time(index)
                 host.plotter(self.mw).render()
             elif s.mode == MODE_VIEW_ONLY:
-                self._render(positions, box, reset_camera=False, origin=s.origin())
+                self._render(
+                    positions,
+                    box,
+                    reset_camera=False,
+                    origin=s.origin(),
+                    center=center,
+                )
             else:
                 commit = True
         elif s.mode != MODE_VIEW_ONLY:
@@ -996,6 +1015,7 @@ class Controller:
                 path=path,
                 trajectory_path=trajectory,
                 whole=self.values["whole_molecules"],
+                compact=self.values["compact_cell"],
             )
             if mode == MODE_HYBRID:
                 # From the session's frame, so a repaired (whole) frame 0 matches.
@@ -1030,6 +1050,7 @@ class Controller:
                     self.session.box(),
                     reset_camera=True,
                     origin=self.session.origin(),
+                    center=self.session.center(),
                 )
                 host.set_picking_positions(mw, None)
         finally:
@@ -1263,6 +1284,7 @@ class Controller:
             mol=mol,
             trajectory_path=trajectory,
             whole=self.values["whole_molecules"],
+            compact=self.values["compact_cell"],
         )
         frame = data.get("frame", 0)
         if isinstance(frame, int) and 0 <= frame < frames.n_frames:
@@ -1272,17 +1294,41 @@ class Controller:
         if isinstance(rep, str) and rep in dict(settings.REPRESENTATIONS):
             self.values["representation"] = rep
         self._restore_selections(data)
-        if not self.session.host_matches_commit(mol) and not (
-            # A project saved with whole_molecules off holds the split frame.
-            self.session.set_whole(False) and self.session.host_matches_commit(mol)
-        ):
-            self.session.set_whole(self.values["whole_molecules"])
-            self.session.detached = True
-        else:
+        if self._match_saved_frame(mol):
             self.session.remember_host(_conformer_positions(mol))
+            # A project saved with another compact_cell follows the setting.
+            self._later(self._apply_saved_compact)
+        else:
+            self.session.detached = True
         self._later(self._sync_panel)
         self._later(self._publish)
         return True
+
+    def _match_saved_frame(self, mol):
+        """Find the settings a project's coordinates were saved with.
+
+        False when none gives them (edited), with the current settings back in place.
+        """
+        s = self.session
+        whole, compact = self.values["whole_molecules"], self.values["compact_cell"]
+        for other_compact in (compact, not compact):
+            s.set_compact(other_compact)
+            # Compact frames are whole in any case, so whole_molecules counts only
+            # without it: a project saved with it off holds the split frame.
+            for other_whole in (whole,) if other_compact else (whole, False):
+                s.set_whole(other_whole)
+                if s.host_matches_commit(mol):
+                    return True
+        s.set_whole(whole)
+        s.set_compact(compact)
+        return False
+
+    def _apply_saved_compact(self):
+        s = self.session
+        if s is None or not s.path or s.detached:
+            return
+        if s.set_compact(self.values["compact_cell"]):
+            self.show_frame(s.index, commit=True)
 
     def _restore_selections(self, data):
         records = data.get("selections")
