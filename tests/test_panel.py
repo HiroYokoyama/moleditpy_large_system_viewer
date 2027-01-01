@@ -56,6 +56,9 @@ class FakeController:
     def fast_active(self):
         return self.fast
 
+    def frame_time(self):
+        return None
+
     def set_value(self, key, value):
         self.values[key] = settings.coerce(key, value)
         self.calls.append((key, self.values[key]))
@@ -521,3 +524,37 @@ def test_gif_settings_dialog_defaults(controller, monkeypatch):
     monkeypatch.setattr(panel.QDialog, "exec", fake_exec)
     assert panel.ask_gif_settings(controller.mw, controller) == (24, 5, True, True)
     assert seen["count"] == ["3 of 12"]
+
+
+def test_values_of_another_plugin_appear_in_the_colour_list(controller):
+    from large_system_viewer import ribbon_values
+
+    ranges = []
+    controller.set_ribbon_range = lambda *a: ranges.append(a)
+    panel.show_panel(controller)
+    p = controller.panel
+    combo = p._bound["ribbon_color_mode"][0]
+    n = combo.count()
+    assert p.values_group.isHidden()
+    controller.ribbon_values = values = ribbon_values.RibbonValues(
+        np.array([1.0, 3.0]), "RMSF", "Å", 1.0, 3.0
+    )
+    p.sync()
+    assert combo.count() == n + 1 and combo.currentText() == "RMSF"
+    assert not p.values_group.isHidden() and p.values_group.title() == "RMSF (Å)"
+    assert not p._bound["ribbon_helix_color"][0].isEnabled()
+    assert (p.values_min.value(), p.values_max.value()) == (1.0, 3.0)
+    assert not p.values_max.isEnabled() and not ranges
+    p.values_auto.setChecked(False)
+    assert ranges == [(1.0, 3.0)]
+    values.set_range(1.0, 2.0)
+    p.sync()
+    assert p.values_max.isEnabled() and not p.values_auto.isChecked()
+    p.values_auto.setChecked(True)
+    assert ranges[-1] == ()
+    values.shown = False  # another "Colour by" was chosen
+    p.sync()
+    assert combo.currentData() == "secondary" and not p.values_group.isEnabled()
+    controller.ribbon_values = None
+    p.sync()
+    assert combo.count() == n and p.values_group.isHidden()

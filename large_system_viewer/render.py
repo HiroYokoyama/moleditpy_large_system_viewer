@@ -11,7 +11,7 @@ try:
 except ImportError:  # pragma: no cover - numpy is a host dependency
     np = None
 
-from . import elements
+from . import elements, overlay, ribbon_values
 from .settings import RIBBON_REPRESENTATIONS, appearance, hex_to_rgb
 
 logger = logging.getLogger(__name__)
@@ -127,6 +127,7 @@ def ribbon_color_options(options):
         "sheet": rgb("ribbon_sheet_color"),
         "coil": rgb("ribbon_coil_color"),
         "uniform": rgb("ribbon_uniform_color"),
+        "values": options.get("ribbon_values"),
         "palette": [
             np.array([round(255 * c) for c in hex_to_rgb(h)], dtype=np.uint8)
             for h in CHAIN_PALETTE
@@ -157,27 +158,40 @@ def rainbow(fractions):
     return (rgb * 255).round().astype(np.uint8)
 
 
-def nearest_fraction(points, guides, chunk=2048):
-    """For each point, the position (0..1) of the nearest guide atom along the chain."""
+def nearest_guide(points, guides, chunk=2048):
+    """For each point, the row of the nearest guide atom."""
     points = np.asarray(points, dtype=np.float64)
     guides = np.asarray(guides, dtype=np.float64)
     n = len(guides)
     if n == 0 or len(points) == 0:
-        return np.zeros(len(points))
+        return np.zeros(len(points), dtype=np.int64)
     nearest = np.empty(len(points), dtype=np.int64)
     for start in range(0, len(points), chunk):
         block = points[start : start + chunk]
         d = ((block[:, None, :] - guides[None, :, :]) ** 2).sum(axis=2)
         nearest[start : start + len(block)] = d.argmin(axis=1)
-    return nearest / max(1, n - 1)
+    return nearest
 
 
-def ribbon_rgb(vtk_rgb, colors, chain_number, fractions=None):
-    """Colours for ribbon points painted by vtkProteinRibbonFilter."""
+def nearest_fraction(points, guides, chunk=2048):
+    """For each point, the position (0..1) of the nearest guide atom along the chain."""
+    return nearest_guide(points, guides, chunk) / max(1, len(guides) - 1)
+
+
+def ribbon_rgb(vtk_rgb, colors, chain_number, fractions=None, atoms=None):
+    """Colours for ribbon points painted by vtkProteinRibbonFilter.
+
+    fractions are the positions along the chain (rainbow), atoms the CA atoms whose
+    values the points take (values); points that have none stay neutral.
+    """
     out = np.empty_like(vtk_rgb)
     mode = colors["mode"]
     if mode == "rainbow" and fractions is not None and len(fractions) == len(out):
         out[:] = rainbow(fractions)
+    elif mode == ribbon_values.MODE:
+        out[:] = ribbon_values.NO_VALUE
+        if atoms is not None and len(atoms) == len(out):
+            out[:] = colors["values"].rgb(atoms)
     elif mode == "uniform":
         out[:] = colors["uniform"]
     elif mode == "chain":
@@ -309,7 +323,9 @@ class FastScene:
         self._surfaces = []
         self._ribbons = []  # (points polydata, atom index, filter, chain number)
         self._ribbon_guides = {}  # chain number -> CA rows in its polydata
-        self._ribbon_fractions = {}  # chain number -> per-point position along chain
+        self._ribbon_nearest = {}  # chain number -> per-point row in its CA atoms
+        self._ribbon_atoms = {}  # chain number -> its atoms in the system
+        self._time = None  # overlay.Label of the simulation time
         self._ribbon_append = None
         self._ribbon_colors = None
         self._box_points = None
@@ -407,6 +423,8 @@ class FastScene:
             )
         if box is not None and options.get("show_box", True):
             self._build_box(vtk, box, options, origin)
+        if "ribbon" in self.actors and self._ribbon_colors["mode"] == "values":
+            self._build_color_scale(system, options)
         return rep
 
     def _add(self, name, actor):
@@ -421,6 +439,37 @@ class FastScene:
             )
         except TypeError:  # older PyVista without some keywords
             self.plotter.add_actor(actor, reset_camera=False, name=ACTOR_PREFIX + name)
+
+    def _build_color_scale(self, system, options):
+        values = self._ribbon_colors["values"]
+        drawn = np.concatenate(
+            [self._ribbon_atoms[k][g] for k, g in self._ribbon_guides.items()]
+        )
+        missing = bool(np.isnan(values.values[drawn]).any())
+        for k, actor in enumerate(
+            overlay.color_scale(values, self._background(options), missing)
+        ):
+            self._add(f"scale_{k}", actor)
+
+    @staticmethod
+    def _background(options):
+        host_settings = options.get("host_settings") or {}
+        return host_settings.get("background_color", "#919191")
+
+    def set_time(self, text, options):
+        """Show this text as the time of the frame; an empty one shows nothing."""
+        if self._time is None:
+            if not text:
+                return
+            self._time = overlay.time_label(self._background(options))
+            self._time.set_text(text)
+            for k, actor in enumerate(self._time.actors):
+                self._add(f"time_{k}", actor)
+        self._time.set_text(text)
+
+    @property
+    def time_text(self):
+        return self._time.text if self._time is not None else ""
 
     def _build_representation(
         self, vtk, system, positions, mask, rep, options, look, name, color=None
@@ -506,6 +555,7 @@ class FastScene:
             if len(sub) == 0:
                 continue
             poly = self._ribbon_input(vtk, system, positions, sub, options)
+            self._ribbon_atoms[number] = sub
             self._ribbon_guides[number] = np.flatnonzero(
                 np.array([system.names[i].strip() == "CA" for i in sub.tolist()])
             )
@@ -609,18 +659,23 @@ class FastScene:
         if scalars is None or scalars.GetNumberOfComponents() < 3:
             return
         rgb = vtk["vtk_to_numpy"](scalars)
-        fractions = None
-        if self._ribbon_colors["mode"] == "rainbow":
-            fractions = self._ribbon_fractions.get(chain_number)
-            if fractions is None or len(fractions) != len(rgb):
+        fractions = atoms = None
+        mode = self._ribbon_colors["mode"]
+        rows = self._ribbon_guides.get(chain_number, [])
+        if mode in ("rainbow", ribbon_values.MODE) and len(rows):
+            nearest = self._ribbon_nearest.get(chain_number)
+            if nearest is None or len(nearest) != len(rgb):
                 # The ribbon keeps its point layout between frames: map it once.
                 points = vtk["vtk_to_numpy"](output.GetPoints().GetData())
                 source = vtk["vtk_to_numpy"](ribbon.GetInput().GetPoints().GetData())
-                guides = source[self._ribbon_guides.get(chain_number, [])]
-                fractions = nearest_fraction(points, guides)
-                self._ribbon_fractions[chain_number] = fractions
+                nearest = nearest_guide(points, source[rows])
+                self._ribbon_nearest[chain_number] = nearest
+            if mode == "rainbow":
+                fractions = nearest / max(1, len(rows) - 1)
+            else:
+                atoms = self._ribbon_atoms[chain_number][rows][nearest]
         rgb[:, :3] = ribbon_rgb(
-            rgb[:, :3], self._ribbon_colors, chain_number, fractions
+            rgb[:, :3], self._ribbon_colors, chain_number, fractions, atoms
         )
         scalars.Modified()
 
@@ -711,7 +766,9 @@ class FastScene:
         self._surfaces = []
         self._ribbons = []
         self._ribbon_guides = {}
-        self._ribbon_fractions = {}
+        self._ribbon_nearest = {}
+        self._ribbon_atoms = {}
+        self._time = None
         self._ribbon_append = None
         self._ribbon_colors = None
         self._box_points = None

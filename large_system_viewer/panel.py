@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import settings
+from . import ribbon_values, settings
 from .session import MODE_CONFORMERS, MODE_VIEW_ONLY
 from .wheel_guard import install_wheel_guard
 
@@ -72,6 +72,7 @@ GROUP_KEYS = {
         "bounce",
         "dynamic_bonds",
         "dynamic_bonds_limit",
+        "show_time",
     ),
     "appearance": (
         "inherit_host_appearance",
@@ -875,6 +876,12 @@ class SettingsPanel(_Playback, QWidget):
             "Files above this size keep the bonds of the file."
         )
         fform.addRow("Dynamic bonds up to:", limit)
+        self.time_check = self._check("show_time", "")
+        self.time_check.setToolTip(
+            "Draw the simulation time of the frame in the 3D view, and so in GIFs and "
+            "images. Works in the Large System (Fast) style."
+        )
+        fform.addRow(self.time_check)
         fbox.addLayout(fform)
         box.addWidget(frames)
         self._add_reset(box, "structure")
@@ -925,6 +932,7 @@ class SettingsPanel(_Playback, QWidget):
         form.addRow("Coil:", self._color("ribbon_coil_color"))
         form.addRow("Single colour:", self._color("ribbon_uniform_color"))
         box.addWidget(colours)
+        box.addWidget(self._values_group())
         shape = QGroupBox("Shape")
         sform = QFormLayout(shape)
         sform.addRow(
@@ -936,6 +944,61 @@ class SettingsPanel(_Playback, QWidget):
         box.addWidget(shape)
         self._add_reset(box, "ribbon")
         return page
+
+    def _values_group(self):
+        """Range of the colour scale for values that another plugin gave."""
+        self.values_group = QGroupBox("Values")
+        form = QFormLayout(self.values_group)
+        self.values_auto = QCheckBox("Automatic range")
+        self.values_auto.toggled.connect(self._range_changed)
+        form.addRow(self.values_auto)
+        self.values_min, self.values_max = QDoubleSpinBox(), QDoubleSpinBox()
+        for label, spin in (
+            ("Minimum:", self.values_min),
+            ("Maximum:", self.values_max),
+        ):
+            spin.setRange(-1e9, 1e9)
+            spin.setDecimals(3)
+            spin.setSingleStep(0.1)
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(self._range_changed)
+            form.addRow(label, spin)
+        self.values_group.setVisible(False)
+        return self.values_group
+
+    def _range_changed(self, *_args):
+        if self._syncing:
+            return
+        if self.values_auto.isChecked():
+            self.controller.set_ribbon_range()
+        else:
+            self.controller.set_ribbon_range(
+                self.values_min.value(), self.values_max.value()
+            )
+
+    def _sync_ribbon_values(self):
+        values = getattr(self.controller, "ribbon_values", None)
+        combo = self._bound["ribbon_color_mode"][0]
+        row = combo.findData(ribbon_values.MODE)
+        if values is None:
+            if row >= 0:
+                combo.removeItem(row)
+        elif row < 0:
+            combo.addItem(values.label, ribbon_values.MODE)
+            row = combo.count() - 1
+        else:
+            combo.setItemText(row, values.label)
+        self.values_group.setVisible(values is not None)
+        if values is None:
+            return
+        if values.shown:
+            combo.setCurrentIndex(row)
+        self.values_group.setTitle(values.title)
+        self.values_group.setEnabled(values.shown)
+        self.values_auto.setChecked(values.automatic)
+        for spin, value in zip((self.values_min, self.values_max), values.range):
+            spin.setEnabled(not values.automatic)
+            spin.setValue(value)
 
     def _box_tab(self):
         page = QWidget()
@@ -1096,7 +1159,8 @@ class SettingsPanel(_Playback, QWidget):
                 widget.setToolTip(
                     "Taken from MoleditPy's 3D settings" if inherit else ""
                 )
-        mode = values.get("ribbon_color_mode")  # rainbow and chain need no colours
+        # Rainbow, chain and values need no colours of their own.
+        mode = self._bound["ribbon_color_mode"][0].currentData()
         for key in ("ribbon_helix_color", "ribbon_sheet_color", "ribbon_coil_color"):
             self._bound[key][0].setEnabled(mode == "secondary")
         self._bound["ribbon_uniform_color"][0].setEnabled(mode == "uniform")
@@ -1108,6 +1172,7 @@ class SettingsPanel(_Playback, QWidget):
         try:
             for key, (_widget, setter) in self._bound.items():
                 setter(c.values[key])
+            self._sync_ribbon_values()
             self.selection_panel.sync()
             self._update_enabled()
             s = c.session
@@ -1143,5 +1208,10 @@ class SettingsPanel(_Playback, QWidget):
             title = "" if s is None else s.frame_title()
             self.frame_title.setText(title)
             self.frame_title.setVisible(bool(title))
+            timed = s is None or c.frame_time() is not None
+            self.time_check.setText(
+                "Show the time in the 3D view"
+                + ("" if timed else " (none in this file)")
+            )
         finally:
             self._syncing = False

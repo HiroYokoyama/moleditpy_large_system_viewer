@@ -51,6 +51,15 @@ class System:
         het = self.hetatm if self.hetatm is not None else np.zeros(self.n_atoms, bool)
         return any(n.strip() == "CA" and not h for n, h in zip(self.names, het))
 
+    def ribbon_guides(self):
+        """Mask of the CA atoms that a ribbon follows."""
+        if not self.has_residues:
+            return np.zeros(self.n_atoms, dtype=bool)
+        mask = np.fromiter(
+            (n.strip() == "CA" for n in self.names), dtype=bool, count=self.n_atoms
+        )
+        return mask if self.hetatm is None else mask & ~self.hetatm
+
     def water_mask(self):
         if self.resnames is None:
             return np.zeros(self.n_atoms, dtype=bool)

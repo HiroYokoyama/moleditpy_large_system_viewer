@@ -99,6 +99,7 @@ DEFAULTS = {
     "bounce": False,  # play forward, then backward
     "dynamic_bonds": False,  # find the bonds again in every frame of a file
     "dynamic_bonds_limit": 30000,  # atoms; larger files keep the bonds of the file
+    "show_time": False,  # the time of the shown frame, drawn in the 3D view
     # Windows
     "panel_mode": "window",  # settings in a separate window or the right-hand panel
     "auto_open_panel": True,  # open the settings when a large structure is opened

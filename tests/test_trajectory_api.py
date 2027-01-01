@@ -781,3 +781,124 @@ def test_view_only_restore_without_reader_says_why(ctrl, gro, traj, mw, monkeypa
     while later:
         later.pop(0)()
     assert c.session is None and "it was not reopened" in statuses[-1]
+
+
+# ------------------------------------------------------------ values for the ribbon
+
+PROTEIN = "".join(
+    f"ATOM  {3 * r + a + 1:5d}  {name:<3} ALA A{r + 1:4d}    "
+    f"{3.8 * r + a:8.3f}{a:8.3f}{0:8.3f}  1.00  0.00           {name[0]}\n"
+    for r in range(4)
+    for a, name in enumerate(("N", "CA", "C"))
+)
+
+
+@pytest.fixture
+def protein(ctrl, tmp_path):
+    """A controller with a file of four residues (12 atoms) open in the viewer."""
+    _needs_qt()
+    path = tmp_path / "protein.pdb"
+    path.write_text(PROTEIN, encoding="ascii")
+    c, log = ctrl
+    assert c.hub.open(str(path)) is True
+    log["status"] = []
+    c.status = lambda text, timeout=0: log["status"].append(text)
+    return c, log
+
+
+def test_ribbon_values_are_shown_and_leave_the_settings_alone(protein):
+    c, log = protein
+    values = [None] * 12
+    values[1], values[4], values[7] = 0.5, 1.0, 2.5
+    values[3] = 99.0  # an N atom: the residue takes the value of its CA
+    assert c.hub.set_ribbon_values(values, "RMSF", "Å") is True
+    shown = c.ribbon_values
+    assert shown.title == "RMSF (Å)" and shown.range == (0.5, 2.5)
+    assert log["style"] == ctl.STYLE_NAME
+    assert c.values["representation"] == "ribbon"
+    assert c.values["ribbon_color_mode"] == "secondary"
+    assert c._options("ribbon")["ribbon_color_mode"] == "values"
+    c.set_value("ribbon_color_mode", "secondary")  # back to the colours before
+    assert c._options("ribbon")["ribbon_color_mode"] == "secondary"
+    c.set_value("ribbon_color_mode", "values")
+    assert c._options("ribbon")["ribbon_color_mode"] == "values"
+    c.reset_keys(("ribbon_color_mode",))
+    assert not shown.shown
+    c.set_ribbon_range(1.0, 2.0)
+    assert shown.range == (1.0, 2.0)
+    c.set_ribbon_range(2.0, 1.0)
+    assert shown.range == (1.0, 2.0) and "not changed" in log["status"][-1]
+    c.hub.clear_ribbon_values()
+    assert c.ribbon_values is None
+    c.hub.clear_ribbon_values()
+
+
+@pytest.mark.parametrize(
+    ("values", "keywords", "reason"),
+    [
+        ([1.0] * 11, {}, "11 values were given for a structure of 12 atoms"),
+        ([1.0, None, 2.0] * 4, {}, "no CA atom has a value"),
+        (["a"] * 12, {}, "could not convert"),
+        ([1.0] * 12, {"minimum": 2, "maximum": 1}, "larger than the minimum"),
+        ([1.0] * 12, {"label": " "}, "no name"),
+    ],
+)
+def test_ribbon_values_that_do_not_fit_are_refused(protein, values, keywords, reason):
+    c, log = protein
+    assert c.hub.set_ribbon_values(values, **{"label": "x", **keywords}) is False
+    assert c.ribbon_values is None and c.values["representation"] != "ribbon"
+    assert reason in log["status"][-1]
+
+
+def test_ribbon_values_go_with_the_file(protein, gro):
+    c, log = protein
+    assert c.hub.set_ribbon_values([1.0] * 12, "x") is True
+    assert c.hub.open(gro) is True
+    assert c.ribbon_values is None
+    assert c.hub.set_ribbon_values([1.0] * 3, "x") is False
+    assert "no protein residues" in log["status"][-1]
+    c.document_reset()
+    assert c.hub.set_ribbon_values([1.0] * 3, "x") is False
+    assert "no file is open" in log["status"][-1]
+
+
+def test_a_detached_hub_takes_no_values(mw):
+    hub = api.install(mw, SimpleNamespace(mw=mw, session=None))
+    hub._detach()
+    assert hub.set_ribbon_values([1.0], "x") is False
+    hub.clear_ribbon_values()
+
+
+# ------------------------------------------------------------------ the frame time
+
+
+def test_the_time_drawn_is_that_of_the_frame_drawn(ctrl, gro, traj, mw):
+    _needs_qt()
+    c, _log = ctrl
+    mw.moleditpy_trajectory_readers[".xtc"] = lambda p, n: FakeFrames()
+    assert c.hub.open(gro, traj) is True
+    drawn = []
+    c.scene = SimpleNamespace(set_time=lambda text, options: drawn.append(text))
+    c._show_time(1)
+    assert drawn == []  # off by default
+    c.values["show_time"] = True
+    for index in (0, 3, 1):
+        c._show_time(index)
+    assert drawn == ["0 ps", "6 ps", "2 ps"]
+    c.session.frames.source.time = lambda i: float("nan")
+    c._show_time(1)
+    c.session.frames.source.time = lambda i: 2.0
+    c.session.detached = True  # edited coordinates are no longer that frame
+    c._show_time(1)
+    assert drawn[3:] == ["", ""]
+
+
+def test_no_time_is_drawn_for_a_file_without_times(ctrl, gro):
+    _needs_qt()
+    c, _log = ctrl
+    c.values["show_time"] = True
+    assert c.hub.open(gro) is True
+    drawn = []
+    c.scene = SimpleNamespace(set_time=lambda text, options: drawn.append(text))
+    c._show_time(0)
+    assert drawn == [""]
