@@ -22,6 +22,7 @@ from .system import SS_COIL, SS_HELIX, SS_SHEET, System
 
 EXTENSIONS = (".pdb", ".ent", ".gro", ".xyz", ".sdf")
 _CHUNK = 64 * 1024 * 1024
+_TITLE_BYTES = 8192  # enough for the title lines of a frame
 _MAX_CONECT_ATOMS = 99999
 
 
@@ -49,7 +50,8 @@ class FrameSource:
     read_frame(i) returns (float32 [N, 3] in Angstrom, box) where box is a 3x3 matrix
     whose rows are the cell vectors in Angstrom, or None when the file has no cell.
     title(i) is the frame's own title (the XYZ comment line, the SDF molecule name),
-    or "" when the format has none.
+    or "" when the format has none.  time(i) is its time in ps, or None when the file
+    gives none.
     """
 
     n_frames = 0
@@ -66,6 +68,9 @@ class FrameSource:
     def title(self, index):
         return ""
 
+    def time(self, index):
+        return None
+
     @property
     def has_box(self):
         return self.default_box is not None
@@ -76,10 +81,17 @@ class FrameSource:
 
 class ArrayFrames(FrameSource):
     def __init__(
-        self, frames, boxes=None, default_box=None, titles=None, default_origin=None
+        self,
+        frames,
+        boxes=None,
+        default_box=None,
+        titles=None,
+        default_origin=None,
+        times=None,
     ):
         self.frames = np.ascontiguousarray(frames, dtype=np.float32)
         self.titles = titles
+        self.times = times
         self.n_frames = int(self.frames.shape[0])
         self.n_atoms = int(self.frames.shape[1])
         self.boxes = boxes
@@ -100,6 +112,11 @@ class ArrayFrames(FrameSource):
         if not self.titles or index >= len(self.titles):
             return ""
         return self.titles[index] or ""
+
+    def time(self, index):
+        if not self.times or index >= len(self.times):
+            return None
+        return self.times[index]
 
 
 class ExternalFrames(FrameSource):
@@ -179,8 +196,85 @@ def decode_title(raw):
     return text.strip()
 
 
+# ------------------------------------------------------------------------------ time
+
+_NUMBER = r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
+_TIME_UNIT_RE = re.compile(
+    r"(?:^|[\s,;])(?:t|[Tt]ime)\s*=\s*" + _NUMBER + r"\s*(fs|ps|ns)\b"
+)
+# GROMACS ends its GRO and PDB titles with the time in ps: "... t= 250.00000 step= 125000"
+_GROMACS_TIME_RE = re.compile(r"(?:^|\s)t=\s*" + _NUMBER + r"(?:\s+step=\s*-?\d+)?\s*$")
+# CP2K writes the time in fs without a unit:
+#   i = 1, time = 0.500, E = -17.16
+#   Step 1, time = .500, E = -17.16
+#   Lattice="..." Properties=... pbc="T T T" Step=1 Time=0.500 Energy=-17.16
+_CP2K_TIME_RE = re.compile(
+    r"^\s*(?:i\s*=\s*[\d*]+|Step\s+\d+)\s*,\s*time\s*=\s*"
+    + _NUMBER
+    + r"\s*,\s*E\s*="
+    + r'|\bpbc="[TF ]+"\s+Step=[\d*]+\s+Time='
+    + _NUMBER
+    + r"\s+Energy="
+)
+_PS_PER_UNIT = {"fs": 1e-3, "ps": 1.0, "ns": 1e3}
+
+
+def title_time(title, gromacs=False):
+    """Time in ps written in a frame title, or None.
+
+    Only a number whose unit is known counts: one with its unit, CP2K's title in fs,
+    or with `gromacs` (GRO and PDB files) the GROMACS title in ps.
+    """
+    match = _TIME_UNIT_RE.search(title)
+    if match:
+        return float(match.group(1)) * _PS_PER_UNIT[match.group(2)]
+    match = _CP2K_TIME_RE.search(title)
+    if match:
+        return float(match.group(1) or match.group(2)) * _PS_PER_UNIT["fs"]
+    match = _GROMACS_TIME_RE.search(title) if gromacs else None
+    return float(match.group(1)) if match else None
+
+
+def _pdb_time(head):
+    """Time of a PDB frame from the TITLE and REMARK lines before its atoms."""
+    atoms = _ATOMLINE_RE.search(head)
+    for line in _PDB_TITLE_RE.findall(head, 0, atoms.start() if atoms else len(head)):
+        text = line.decode("latin-1")
+        # A REMARK may quote any "t = ..."; only CP2K writes the frame's title there.
+        value = (
+            title_time(text[10:], gromacs=True)
+            if text.startswith("TITLE")
+            else _cp2k_time(text[6:])
+        )
+        if value is not None:
+            return value
+    return None
+
+
+def _cp2k_time(text):
+    return title_time(text) if _CP2K_TIME_RE.search(text) else None
+
+
+def _gro_time(head):
+    return title_time(head.partition(b"\n")[0].decode("latin-1"), gromacs=True)
+
+
+def _xyz_time(head):
+    lines = head.split(b"\n", 2)
+    return title_time(lines[1].decode("latin-1")) if len(lines) > 1 else None
+
+
 class _MappedFrames(FrameSource):
-    def __init__(self, path, ranges, n_atoms, parse, default_box=None, title_line=None):
+    def __init__(
+        self,
+        path,
+        ranges,
+        n_atoms,
+        parse,
+        default_box=None,
+        title_line=None,
+        parse_time=None,
+    ):
         self._file = open(path, "rb")  # noqa: SIM115 - kept open for the mmap
         self._mm = mmap.mmap(self._file.fileno(), 0, access=mmap.ACCESS_READ)
         self.ranges = ranges
@@ -189,6 +283,7 @@ class _MappedFrames(FrameSource):
         self._parse = parse
         self.default_box = default_box
         self._title_line = title_line
+        self._parse_time = parse_time
 
     def read_frame(self, index):
         start, end = self.ranges[index]
@@ -212,6 +307,13 @@ class _MappedFrames(FrameSource):
             pos = nl + 1
         nl = self._mm.find(b"\n", pos, end)
         return decode_title(self._mm[pos : end if nl < 0 else nl])
+
+    def time(self, index):
+        """Time in ps from the first lines of the frame; its coordinates stay unread."""
+        if self._parse_time is None:
+            return None
+        start, end = self.ranges[index]
+        return self._parse_time(self._mm[start : min(end, start + _TITLE_BYTES)])
 
     def close(self):
         try:
@@ -327,6 +429,7 @@ _MODEL_RE = re.compile(rb"^MODEL", re.MULTILINE)
 _ENDMDL_RE = re.compile(rb"^ENDMDL[^\n]*\n?", re.MULTILINE)
 _END_RE = re.compile(rb"^END[ \t\r]*$", re.MULTILINE)
 _ATOMLINE_RE = re.compile(rb"^(?:ATOM  |HETATM)", re.MULTILINE)
+_PDB_TITLE_RE = re.compile(rb"^(?:TITLE |REMARK)[^\r\n]*", re.MULTILINE)
 _ALTLOC_RE = re.compile(rb"^(?:ATOM  |HETATM).{10}[^ ]", re.MULTILINE)
 _CHARGE_RE = re.compile(r"(\d)([+-])|([+-])(\d)")
 _CONECT_RE = re.compile(rb"^CONECT.*$", re.MULTILINE)
@@ -669,8 +772,11 @@ def open_pdb(path):
     system.bond_orders = _assign_orders(system.bonds, orders)
     system.fixed_bonds = undetected_bonds(conect, coords, system.numbers)
     if len(ranges) == 1:
-        return system, ArrayFrames(coords[None], default_box=default_box)
-    return system, _MappedFrames(path, ranges, system.n_atoms, parse, default_box)
+        times = [_pdb_time(header[:_TITLE_BYTES])]
+        return system, ArrayFrames(coords[None], default_box=default_box, times=times)
+    return system, _MappedFrames(
+        path, ranges, system.n_atoms, parse, default_box, parse_time=_pdb_time
+    )
 
 
 # ------------------------------------------------------------- line-periodic formats
@@ -825,8 +931,9 @@ def open_gro(path):
     )
     system.bond_orders = np.ones(len(system.bonds), dtype=np.uint8)
     if len(ranges) == 1:
-        return system, ArrayFrames(coords[None], default_box=box)
-    return system, _MappedFrames(path, ranges, n, parse, box)
+        times = [_gro_time(block[:_TITLE_BYTES])]
+        return system, ArrayFrames(coords[None], default_box=box, times=times)
+    return system, _MappedFrames(path, ranges, n, parse, box, parse_time=_gro_time)
 
 
 # ------------------------------------------------------------------------------ XYZ
@@ -926,8 +1033,13 @@ def open_xyz(path):
     system.bond_orders = np.ones(len(system.bonds), dtype=np.uint8)
     if len(valid) == 1:
         title = decode_title(lines[1].encode("latin-1")) if len(lines) > 1 else ""
-        return system, ArrayFrames(coords[None], default_box=box, titles=[title])
-    return system, _MappedFrames(path, valid, n, parse, box, title_line=1)
+        times = [_xyz_time(block[:_TITLE_BYTES])]
+        return system, ArrayFrames(
+            coords[None], default_box=box, titles=[title], times=times
+        )
+    return system, _MappedFrames(
+        path, valid, n, parse, box, title_line=1, parse_time=_xyz_time
+    )
 
 
 # ------------------------------------------------------------------------------ SDF

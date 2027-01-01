@@ -9,7 +9,16 @@ try:
 except ImportError:  # pragma: no cover - numpy is a host dependency
     np = None
 
-from . import api, bonds, formats, host, selections, settings
+from . import (
+    api,
+    bonds,
+    formats,
+    host,
+    overlay,
+    ribbon_values,
+    selections,
+    settings,
+)
 from .session import MODE_CONFORMERS, MODE_HYBRID, MODE_VIEW_ONLY, Session
 
 logger = logging.getLogger(__name__)
@@ -46,6 +55,7 @@ _DISPLAY_KEYS = frozenset(
         "box_line_width",
         "dynamic_bonds",
         "dynamic_bonds_limit",
+        "show_time",
     )
 )
 
@@ -77,6 +87,7 @@ class Controller:
         self._playing = False
         self._direction = 1  # +1 forward, -1 backward (bounce)
         self._vdw = None
+        self._time_format = None  # (session, overlay.TimeFormat)
         self.hub = None  # api.TrajectoryHub, attached by initialize()
 
     # ------------------------------------------------------------------ basics
@@ -118,6 +129,14 @@ class Controller:
     def set_value(self, key, value):
         if key not in settings.DEFAULTS:
             return
+        if key == "ribbon_color_mode":
+            # The values belong to this session, not to the settings.
+            by_value = value == ribbon_values.MODE
+            changed = self._show_ribbon_values(by_value)
+            if by_value or self.values.get(key) == value:
+                if changed:
+                    self.refresh()
+                return
         value = settings.coerce(key, value)
         if self.values.get(key) == value:
             return
@@ -141,9 +160,12 @@ class Controller:
         ]
         for key in changed:
             self.values[key] = settings.DEFAULTS[key]
+        hidden = "ribbon_color_mode" in keys and self._show_ribbon_values(False)
+        if hidden and not changed:
+            self.refresh()
         if changed:
             settings.save(self.values)
-            if any(k in _DISPLAY_KEYS for k in changed):
+            if hidden or any(k in _DISPLAY_KEYS for k in changed):
                 self.refresh()
             if "whole_molecules" in changed:
                 self._apply_whole()
@@ -151,6 +173,61 @@ class Controller:
 
     def reset_settings(self):
         self.reset_keys(tuple(settings.DEFAULTS))
+
+    # -------------------------------------------------------------- ribbon values
+
+    @property
+    def ribbon_values(self):
+        """Values another plugin gave for the open file, or None."""
+        return getattr(self.session, "ribbon_values", None)
+
+    def _show_ribbon_values(self, shown):
+        """Colour the ribbon by the values, or not; True when that changes it."""
+        values = self.ribbon_values
+        if values is None or values.shown == shown:
+            return False
+        values.shown = shown
+        return True
+
+    def set_ribbon_values(self, values, label, unit="", minimum=None, maximum=None):
+        """API entry: show the ribbon coloured by these values, one per atom."""
+        s = self.session
+        if s is None or not s.path:
+            raise ValueError("no file is open")
+        s.ribbon_values = ribbon_values.create(
+            s.system, values, label, unit, minimum, maximum
+        )
+        self.pause()
+        if self.values["representation"] not in settings.RIBBON_REPRESENTATIONS:
+            self.values["representation"] = "ribbon"
+            settings.save(self.values)
+        if self.fast_active():
+            self.refresh()
+        else:
+            self.switch_to_fast()
+        self._sync_panel()
+
+    def set_ribbon_range(self, minimum=None, maximum=None):
+        """Range of the colour scale; None for an automatic end."""
+        values = self.ribbon_values
+        if values is None:
+            return
+        try:
+            values.set_range(minimum, maximum)
+        except ValueError as exc:
+            self.status(f"The colour scale was not changed: {exc}.")
+        else:
+            self.refresh()
+        self._sync_panel()
+
+    def clear_ribbon_values(self):
+        if self.ribbon_values is None:
+            return
+        shown = self.ribbon_values.shown
+        self.session.ribbon_values = None
+        if shown:
+            self.refresh()
+        self._sync_panel()
 
     # ---------------------------------------------------------- selections and view
 
@@ -256,6 +333,10 @@ class Controller:
             if representation in settings.RIBBON_REPRESENTATIONS
             else representation
         )
+        values = self.ribbon_values
+        if values is not None and values.shown:
+            opts["ribbon_color_mode"] = ribbon_values.MODE
+            opts["ribbon_values"] = values
         opts["host_settings"] = host.settings(mw)
         opts["look"] = settings.appearance(
             self.values, opts["host_settings"], look_style
@@ -312,6 +393,7 @@ class Controller:
             box,
             reset_camera=False,
             origin=None if s.detached else s.origin(),
+            index=s.committed_index,
         )
         host.set_picking_positions(self.mw, positions)
 
@@ -331,7 +413,7 @@ class Controller:
         )
         self.session.remember_host(_conformer_positions(mol))
 
-    def _render(self, positions, box, reset_camera, origin=None):
+    def _render(self, positions, box, reset_camera, origin=None, index=None):
         from .render import FastScene
 
         s = self.session
@@ -349,12 +431,34 @@ class Controller:
                 topology=self._frame_topology(positions),
             )
             self.fallback_reason = self.scene.fallback_reason
+            self._show_time(s.index if index is None else index)
         except Exception:
             logger.exception("Large System Viewer: drawing failed")
             self.status(
                 "Large System Viewer could not draw this structure (see the log)."
             )
         host.end_scene(mw, camera, reset_camera=reset_camera)
+
+    def frame_time(self, index=None):
+        """Time of a frame in ps, or None when the file gives none for it."""
+        s = self.session
+        if s is None or not s.path or s.detached:  # edited: no longer that frame
+            return None
+        index = s.index if index is None else index
+        return overlay.finite(api.frame_time(s.frames, index))
+
+    def _show_time(self, index):
+        """Draw the time of this frame in the scene, when asked for and known."""
+        if not self.values["show_time"] or self.scene is None:
+            return
+        time_ps = self.frame_time(index)
+        text = ""
+        if time_ps is not None:
+            s = self.session
+            if self._time_format is None or self._time_format[0] is not s:
+                self._time_format = (s, overlay.TimeFormat(self.frame_time, s.n_frames))
+            text = self._time_format[1].text(time_ps)
+        self.scene.set_time(text, {"host_settings": host.settings(self.mw)})
 
     def _frame_topology(self, positions):
         """(bonds, orders) found at these positions, or None for the file's bonds."""
@@ -416,6 +520,7 @@ class Controller:
                 if self.values["dynamic_bonds"] and self.scene.draws_bonds:
                     topology = self._frame_topology(positions)
                 self.scene.update(positions, box, s.origin(), topology)
+                self._show_time(index)
                 host.plotter(self.mw).render()
             elif s.mode == MODE_VIEW_ONLY:
                 self._render(positions, box, reset_camera=False, origin=s.origin())
@@ -685,6 +790,7 @@ class Controller:
             self.session.close()
         self.session = None
         self.scene = None
+        self._time_format = None
         if had_file and publish:
             self._publish()
 

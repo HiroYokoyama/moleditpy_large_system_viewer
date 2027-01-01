@@ -116,7 +116,8 @@ class TrajectoryHub:
     """``mw.moleditpy_trajectory``.
 
     Public: ``api_version``, ``current()``, ``open()``, ``trajectory_extensions()``,
-    ``subscribe()``, ``unsubscribe()``.  Subscribers are called with ``current()``
+    ``subscribe()``, ``unsubscribe()``, ``set_ribbon_values()``,
+    ``clear_ribbon_values()``.  Subscribers are called with ``current()``
     when a file session opens or closes, when a frame is committed (playback
     paused, a step, the slider released) and when the molecule is edited away from
     the trajectory -- never for every frame while playing.
@@ -152,6 +153,38 @@ class TrajectoryHub:
             return []
         table = getattr(self._controller.mw, READERS_ATTR, None)
         return sorted(table) if isinstance(table, dict) else []
+
+    def set_ribbon_values(
+        self, values, label: str, unit: str = "", minimum=None, maximum=None
+    ) -> bool:
+        """Colour the ribbon of the open structure by values (since 1.3.0).
+
+        ``values`` has one number per atom of ``current()``, None or NaN where there is
+        none; a residue takes the value of its CA atom.  ``minimum`` and ``maximum`` are
+        the ends of the colour scale, None for the smallest and the largest value.
+        Returns True when the values are shown.  Otherwise the status bar says why, and
+        nothing is raised.
+        """
+        if self._controller is None:
+            return False
+        try:
+            self._controller.set_ribbon_values(values, label, unit, minimum, maximum)
+        except (TypeError, ValueError) as exc:
+            logger.warning("Large System Viewer: ribbon values refused: %s", exc)
+            self._controller.status(f"The values cannot be shown: {exc}.", 8000)
+            return False
+        except Exception:
+            logger.exception("Large System Viewer: showing ribbon values failed")
+            return False
+        return True
+
+    def clear_ribbon_values(self) -> None:
+        """Remove the values; the ribbon goes back to the colours it had before."""
+        if self._controller is not None:
+            try:
+                self._controller.clear_ribbon_values()
+            except Exception:
+                logger.exception("Large System Viewer: removing ribbon values failed")
 
     def subscribe(self, callback: Subscriber) -> None:
         if callable(callback) and callback not in self._subscribers:

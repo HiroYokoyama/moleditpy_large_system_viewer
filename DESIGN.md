@@ -47,6 +47,8 @@ large_system_viewer/
   bonds.py      distance-based bond perception (numpy cell grid)
   system.py     System (topology) and conversion to and from RDKit molecules
   render.py     VTK scene: impostor atoms, ribbons, position-only updates
+  overlay.py    2D actors over the view: simulation time, colour scale of the ribbon values
+  ribbon_values.py  values per residue given by another plugin, their range and colours
   session.py    the displayed system and its frames, committing a frame to the host
   host.py       every touch point with host internals (loading, styles, molecule hook, export guard)
   controller.py routing, style switching, playback, persistence handlers
@@ -232,6 +234,12 @@ value.
   (255, 0, 128), sheet (255, 200, 0) and coil itself, so the plugin builds one ribbon per
   chain and recolours the filter output after every update. Rainbow maps each output point
   to its nearest CA once per build (the point layout does not change between frames).
+  Values of another plugin (`hub.set_ribbon_values`) use the same map. They are held by the
+  session and are no setting, so no ribbon can keep the colours of another file.
+- Time of the frame in the 3D view: `FrameSource.time(i)` in ps, or nothing. Unit and
+  decimals are chosen once per file, so the text keeps its width during playback. Overlay
+  texts are `vtkTextActor`s with an outline of eight shifted copies, readable on light,
+  dark and transparent backgrounds.
 - Switching: large-structure action (ask / switch / keep), threshold, restore previous
   style, view-only atom limit. A reset button restores the defaults.
 

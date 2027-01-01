@@ -7,7 +7,9 @@ or a third party's, can
   LSV then draws, plays, exports GIFs and saves the files in projects;
 - **open files**: show a structure file with a trajectory, at a chosen frame;
 - **follow what is open**: read the structure and trajectory paths, the frame and its
-  time, and be told when they change.
+  time, and be told when they change;
+- **colour the ribbon by values**: show a number per residue, such as a fluctuation, in
+  the 3D view with its colour scale.
 
 The API needs LSV 0.6.0 or later, and is stable from LSV 1.0.0 (see
 [Versioning and compatibility](#8-versioning-and-compatibility)). The MD Trajectory Viewer plugin (XTC, TRR and DCD)
@@ -25,6 +27,7 @@ uses only what is described here and is a complete worked example.
 8. [Versioning and compatibility](#8-versioning-and-compatibility)
 9. [Complete examples](#9-complete-examples)
 10. [Testing your plugin](#10-testing-your-plugin)
+11. [Colouring the ribbon by values](#11-colouring-the-ribbon-by-values)
 
 ## 1. Design rules
 
@@ -98,6 +101,8 @@ reloaded.
   when the reader is created and seek on `read_frame`, so files larger than memory work.
 - `read_frame` is called on the GUI thread; aim for well under 100 ms per frame on
   typical systems.
+- Another plugin may call your reader for a frame source of its own, for example to
+  analyse the open trajectory in a worker thread. Keep no state shared between sources.
 
 ### 3.3 Minimal reader
 
@@ -166,7 +171,7 @@ info = hub.current()  # None when no file is open
 | `n_atoms` | int | atoms per frame |
 | `n_frames` | int | frames |
 | `frame` | int | 0-based frame shown |
-| `time_ps` | float or None | that frame's time when the reader reports one |
+| `time_ps` | float or None | that frame's time when the reader or the title of the structure file's frame gives one |
 | `mode` | str | `"hybrid"`: the host molecule holds the frame; `"view_only"`: too large for the host molecule (the molecule is empty) |
 | `detached` | bool | True once the user edited the coordinates in MoleditPy: the molecule no longer follows the trajectory and `frame` is the last frame it held (added in LSV 0.6.1; read it with `info.get("detached", False)`) |
 
@@ -387,3 +392,45 @@ mw = SimpleNamespace(moleditpy_trajectory=FakeHub(), moleditpy_trajectory_reader
 ```
 
 LSV's own contract tests are in `tests/test_trajectory_api.py`.
+
+## 11. Colouring the ribbon by values
+
+Added in LSV 1.3.0. `api_version` stays 1, so look for the method:
+
+```python
+hub = getattr(mw, "moleditpy_trajectory", None)
+show = getattr(hub, "set_ribbon_values", None)
+if not callable(show):
+    ...  # LSV is missing or older than 1.3.0
+elif show(values, "RMSF", "Å"):
+    ...  # the ribbon now has these colours
+```
+
+`set_ribbon_values(values, label, unit="", minimum=None, maximum=None) -> bool`
+
+- `values`: one number per atom of the open structure (`current()["n_atoms"]`), in the
+  order of the structure file. `None` or NaN means no value. A residue takes the value of
+  its CA atom; for values per residue, give the CA atom of each residue its value and
+  leave the other atoms `None`.
+- `label` and `unit`: the title of the colour scale, for example `RMSF (Å)`.
+- `minimum` and `maximum`: the ends of the scale, in the unit of the values. An end that
+  is None is the smallest or largest value of a CA atom. The user can change the range in
+  the Ribbon tab.
+
+The call switches to the Large System (Fast) style and to a ribbon representation if
+needed. The colours go from blue through light gray to orange, and the scale is drawn in
+the 3D view, so GIFs and images contain it. Residues without a value are dark gray, and
+the scale then shows that colour as "no value". When values lie outside the range, the
+label of that end has a "≤" or "≥".
+
+It returns `False` and changes nothing when no file is open, the number of values differs
+from the number of atoms, no CA atom has a value, or the range is empty. The status bar
+says why.
+
+The values belong to the open files. They are dropped when other files are opened or the
+document is closed, and are not stored in projects or settings. They stay when the frame
+changes. Compare the paths in `current()` with the files your values come from before the
+call: LSV can only check the number of atoms.
+
+`clear_ribbon_values()` removes the values; the ribbon goes back to the colours it had
+before.

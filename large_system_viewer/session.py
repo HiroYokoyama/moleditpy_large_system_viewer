@@ -40,6 +40,7 @@ class Session:
         self.detached = False
         self.stored = None  # coordinates last written into the host molecule
         self.selections = {}  # named selections over this session's topology
+        self.ribbon_values = None  # RibbonValues from another plugin
         self.whole = bool(whole)  # keep bonded molecules whole across the box
         self._whole_plan = None
         self._cache = OrderedDict()

@@ -8,6 +8,21 @@ Bugs that produced wrong results without any visible error are marked
 of them looked plausible on screen, so files and figures made with an affected
 version are worth checking.
 
+## Unreleased
+
+### Added
+
+- **Time in the 3D view**: "Show the time in the 3D view" (Structure tab, off by default)
+  draws the simulation time of the shown frame, in fs, ps or ns. It follows the playback
+  and is part of saved GIFs and images. The time comes from the trajectory reader (XTC,
+  TRR, DCD) or from the frame titles of PDB, GRO and XYZ files: GROMACS and CP2K titles,
+  or a time written with its unit. A file without times shows none.
+- **Ribbon coloured by values**: another plugin can colour the ribbon by a value per
+  residue through the Trajectory API (`set_ribbon_values`, `clear_ribbon_values`). The
+  colour scale with its range and unit is drawn in the 3D view, and the range can be
+  changed in the Ribbon tab. The values go when other files are opened.
+- The Trajectory API reports `time_ps` for PDB, GRO and XYZ files whose titles give it.
+
 ## 1.2.3 — 2026-12-29
 
 ### Fixed
