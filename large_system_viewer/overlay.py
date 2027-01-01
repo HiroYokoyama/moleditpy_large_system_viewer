@@ -17,6 +17,7 @@ _HALO = tuple((x, y) for x in (-1, 0, 1) for y in (-1, 0, 1) if x or y)
 # The colour scale in fractions of the view: at the right, clear of the axes widget.
 _BAR_LEFT, _BAR_RIGHT = 0.935, 0.960
 _BAR_BOTTOM, _BAR_TOP = 0.32, 0.68
+_TITLE_BOTTOM = 0.72
 _SWATCH_BOTTOM, _SWATCH_TOP = 0.245, 0.270
 
 
@@ -218,7 +219,7 @@ def color_scale(values, background, missing=False):
         actors.extend(item.actors)
 
     boxed(_BAR_BOTTOM, _BAR_TOP, ribbon_values.SCALE)
-    label(_BAR_RIGHT, _BAR_TOP, values.title, valign="bottom", offset=(0, 14))
+    label(_BAR_RIGHT, _TITLE_BOTTOM, values.title, valign="bottom")
     for fraction, text in values.ticks():
         y = _BAR_BOTTOM + fraction * (_BAR_TOP - _BAR_BOTTOM)
         label(_BAR_LEFT, y, text, offset=(-8, 0))
